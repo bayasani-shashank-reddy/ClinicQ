@@ -5,4 +5,6 @@ export * from './schemas/schedule.schema.js';
 export * from './schemas/booking.schema.js';
 export * from './schemas/queue.schema.js';
 export * from './schemas/enhancement.schema.js';
+export * from './schemas/voice.schema.js';
 export * from './utils/fairness.js';
+export * from './voice/parser.js';
