@@ -1,0 +1,53 @@
+services:
+  - type: web
+    name: clinicq-demo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: SERVE_WEB_DIST
+        value: 'true'
+      - key: RUN_WORKER_IN_PROCESS
+        value: 'true'
+      - key: MESSAGING_PROVIDER
+        value: whatsapp
+      - key: DEMO_MODE
+        value: 'true'
+      - key: COOKIE_CROSS_SITE
+        value: 'false'
+      - key: LOG_LEVEL
+        value: info
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: clinicq-redis
+          property: connectionString
+      - key: PUBLIC_APP_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: OTP_SECRET
+        generateValue: true
+      - key: QR_SIGNING_SECRET
+        generateValue: true
+      - key: DEMO_PATIENT_CODE
+        sync: false
+      - key: SEED_STAFF_PASSWORD
+        sync: false
+
+  - type: keyvalue
+    name: clinicq-redis
+    plan: free
+    maxmemoryPolicy: noeviction
+    ipAllowList: []

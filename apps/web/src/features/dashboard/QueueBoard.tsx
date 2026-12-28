@@ -405,17 +405,17 @@ export function QueueBoard() {
           </div>
 
           <div className="flex flex-wrap gap-2">
+            {activeDoctorId && (canCheckIn || isDoctor) && (
+              <Button variant="outline" onClick={() => setQrCheckInOpen(true)}>
+                <QrCode className="h-4 w-4" aria-hidden="true" />
+                <span>{canCheckIn ? t('qr.checkInButton') : 'Scan Pass'}</span>
+              </Button>
+            )}
             {canCheckIn && activeDoctorId && (
-              <>
-                <Button variant="outline" onClick={() => setQrCheckInOpen(true)}>
-                  <QrCode className="h-4 w-4" aria-hidden="true" />
-                  <span>{t('qr.checkInButton')}</span>
-                </Button>
-                <Button variant="secondary" onClick={() => setWalkInOpen(true)}>
-                  <UserPlus className="h-4 w-4" aria-hidden="true" />
-                  <span>{t('dashboard.walkIn')}</span>
-                </Button>
-              </>
+              <Button variant="secondary" onClick={() => setWalkInOpen(true)}>
+                <UserPlus className="h-4 w-4" aria-hidden="true" />
+                <span>{t('dashboard.walkIn')}</span>
+              </Button>
             )}
             {activeDoctorId && (
               <Button variant="outline" onClick={() => setTimelineOpen(true)}>
@@ -885,6 +885,7 @@ export function QueueBoard() {
             open={qrCheckInOpen}
             onClose={() => setQrCheckInOpen(false)}
             doctorId={activeDoctorId}
+            canCheckIn={canCheckIn}
           />
           <Dialog
             open={Boolean(overrideTarget)}

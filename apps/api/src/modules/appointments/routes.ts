@@ -56,6 +56,20 @@ appointmentsRouter.get(
   controller.listMyAppointmentsHandler,
 );
 
+const publicReceiptRateLimit = rateLimit({
+  prefix: 'public-receipt',
+  windowSeconds: 60,
+  maxRequests: 60,
+  keyGenerator: (req) => req.ip ?? 'anonymous',
+});
+
+appointmentsRouter.post(
+  '/receipt',
+  publicReceiptRateLimit,
+  validate({ body: z.object({ token: z.string().trim().min(4).max(1024) }) }),
+  controller.getPublicReceiptHandler,
+);
+
 appointmentsRouter.get(
   '/lookup',
   requireAuth,

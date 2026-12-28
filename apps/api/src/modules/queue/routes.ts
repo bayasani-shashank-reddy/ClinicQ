@@ -106,6 +106,15 @@ queueRouter.post(
 );
 
 queueRouter.post(
+  '/inspect-by-code',
+  requireAuth,
+  requireRole('receptionist', 'admin', 'doctor'),
+  qrCheckInLimit,
+  validate({ body: qrCheckInSchema }),
+  controller.inspectByCodeHandler,
+);
+
+queueRouter.post(
   '/check-in-by-code',
   requireAuth,
   requireRole('receptionist', 'admin'),

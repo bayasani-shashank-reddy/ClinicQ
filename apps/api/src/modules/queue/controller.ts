@@ -104,6 +104,15 @@ export async function publicBoardHandler(req: Request, res: Response): Promise<v
   res.status(200).json(board);
 }
 
+export async function inspectByCodeHandler(req: Request, res: Response): Promise<void> {
+  const { code } = req.body as { code: string };
+  const appointment = await queueService.inspectByQrOrRef(
+    { sub: req.user!.sub, role: req.user!.role, clinicId: req.user!.clinicId! },
+    code,
+  );
+  res.status(200).json({ appointment });
+}
+
 export async function checkInByCodeHandler(req: Request, res: Response): Promise<void> {
   const { code } = req.body as { code: string };
   const appointment = await queueService.checkInByQrOrRef(req.user!.clinicId!, req.user!.sub, code);

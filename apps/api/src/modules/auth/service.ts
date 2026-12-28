@@ -158,6 +158,11 @@ async function issueSession(
 export async function requestPatientOtp(
   phone: string,
 ): Promise<{ expiresInSeconds: number; deliveryChannel: 'whatsapp' | 'sms' | 'mock' }> {
+  // Demo mode (off by default): skip external SMS/WhatsApp provider; patient enters DEMO_PATIENT_CODE
+  if (env.DEMO_MODE && env.DEMO_PATIENT_CODE) {
+    return { expiresInSeconds: env.OTP_TTL_SECONDS, deliveryChannel: 'mock' };
+  }
+
   const cooldownKey = `otp_cooldown:${phone}`;
   const cooldownSeconds = env.OTP_RESEND_COOLDOWN_SECONDS;
 
@@ -282,6 +287,61 @@ export async function verifyPatientOtp(
   input: OtpVerifyInput,
   meta?: SessionMeta,
 ): Promise<AuthTokenBundle> {
+  const isDemoModeActive = Boolean(env.DEMO_MODE && env.DEMO_PATIENT_CODE);
+  if (isDemoModeActive) {
+    const expectedCode = Buffer.from(env.DEMO_PATIENT_CODE!, 'utf8');
+    const actualCode = Buffer.from(input.otp.trim(), 'utf8');
+    const demoMatches =
+      expectedCode.length === actualCode.length && crypto.timingSafeEqual(expectedCode, actualCode);
+    if (!demoMatches) {
+      throw new AppError(401, 'INVALID_OTP', 'Invalid demo access code');
+    }
+    const existing = await prisma.user.findUnique({ where: { phone: input.phone } });
+    if (existing && existing.role !== 'patient') {
+      throw new AppError(
+        403,
+        'STAFF_USE_PASSWORD_LOGIN',
+        'Staff members must sign in with email and password',
+      );
+    }
+    let patient = existing;
+    if (!patient) {
+      if (!input.name || input.consentAccepted !== true) {
+        throw new AppError(
+          422,
+          'ONBOARDING_REQUIRED',
+          'Please enter your name and accept the DPDP privacy consent to continue',
+        );
+      }
+      patient = await prisma.user.create({
+        data: {
+          role: 'patient',
+          name: input.name.trim(),
+          phone: input.phone,
+          consentAcceptedAt: new Date(),
+        },
+      });
+    } else if (patient.deletedAt) {
+      if (!input.name || input.consentAccepted !== true) {
+        throw new AppError(
+          422,
+          'ONBOARDING_REQUIRED',
+          'Please enter your name and accept the DPDP privacy consent to continue',
+        );
+      }
+      patient = await prisma.user.update({
+        where: { id: patient.id },
+        data: {
+          name: input.name.trim(),
+          deletedAt: null,
+          optedOut: false,
+          consentAcceptedAt: new Date(),
+        },
+      });
+    }
+    return issueSession(patient, meta);
+  }
+
   const key = `otp:${input.phone}`;
   const attemptsKey = `otp_attempts:${input.phone}`;
   const cooldownKey = `otp_cooldown:${input.phone}`;

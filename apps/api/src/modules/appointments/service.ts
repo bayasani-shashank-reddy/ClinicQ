@@ -24,7 +24,15 @@ import { broadcastDoctorDayUpdate } from '../queue/service.js';
 import { allocateNextToken, recordQueueEvent } from '../queue/tokenAllocator.js';
 import { buildDoctorDaySchedule } from '../slots/service.js';
 import { offerReopenedSlotToNextWaiterTx } from '../waitlist/service.js';
-import { generateAppointmentRefCode, signQrPassToken } from './qr.js';
+import {
+  buildQrPassUrl,
+  extractQrToken,
+  generateAppointmentRefCode,
+  maskPatientName,
+  maskPhone,
+  signQrPassToken,
+  verifyQrPassToken,
+} from './qr.js';
 
 const HOLD_TTL_SECONDS = 120;
 
@@ -395,10 +403,12 @@ export async function getAppointmentPass(actor: AuthUser, appointmentId: string)
     Math.max(appt.slotEnd.getTime() + 4 * 60 * 60_000, Date.now() + 30 * 60_000),
   );
   const qrToken = signQrPassToken(appt.id, refCode, expiresAt);
+  const qrUrl = buildQrPassUrl(qrToken);
   return {
     appointmentId: appt.id,
     refCode,
     qrToken,
+    qrUrl,
     expiresAt: expiresAt.toISOString(),
     tokenNo: appt.tokenNo,
     status: appt.status,
@@ -409,15 +419,115 @@ export async function getAppointmentPass(actor: AuthUser, appointmentId: string)
   };
 }
 
+/**
+ * Verifies a signed QR pass token for the public phone-camera receipt page (`/pass#<token>`).
+ * Returns masked patient name & phone only, and zero medical data.
+ */
+export async function getPublicAppointmentReceipt(rawToken: string) {
+  const token = extractQrToken(rawToken);
+  const verified = verifyQrPassToken(token);
+  if (!verified.valid) {
+    if (verified.reason === 'expired') {
+      throw new AppError(
+        410,
+        'QR_EXPIRED',
+        'This QR receipt link has expired. Please check with reception using your reference code.',
+      );
+    }
+    throw new AppError(
+      401,
+      'INVALID_QR_TOKEN',
+      'This QR pass is invalid or has been tampered with.',
+    );
+  }
+
+  const appt = await prisma.appointment.findUnique({
+    where: { id: verified.appointmentId },
+    include: {
+      doctor: {
+        select: {
+          specialization: true,
+          roomLabel: true,
+          user: { select: { name: true } },
+        },
+      },
+      clinic: {
+        select: {
+          name: true,
+          address: true,
+          phone: true,
+          timezone: true,
+        },
+      },
+      service: {
+        select: {
+          name: true,
+          durationMinutes: true,
+        },
+      },
+      patient: {
+        select: {
+          name: true,
+          phone: true,
+        },
+      },
+    },
+  });
+
+  if (!appt || (appt.refCode && appt.refCode !== verified.refCode)) {
+    throw new AppError(
+      401,
+      'INVALID_QR_TOKEN',
+      'This QR pass is invalid or does not match any active appointment.',
+    );
+  }
+
+  return {
+    refCode: appt.refCode ?? verified.refCode,
+    tokenNo: appt.tokenNo,
+    status: appt.status,
+    visitDate: fromDbDate(appt.visitDate),
+    slotStart: appt.slotStart.toISOString(),
+    slotEnd: appt.slotEnd.toISOString(),
+    expiresAt: verified.expiresAt.toISOString(),
+    clinic: {
+      name: appt.clinic.name,
+      address: appt.clinic.address,
+      phone: appt.clinic.phone,
+      timezone: appt.clinic.timezone,
+    },
+    doctor: {
+      name: appt.doctor.user.name,
+      specialization: appt.doctor.specialization,
+      roomLabel: appt.doctor.roomLabel,
+    },
+    service: appt.service
+      ? {
+          name: appt.service.name,
+          durationMinutes: appt.service.durationMinutes,
+        }
+      : null,
+    patient: {
+      maskedName: maskPatientName(appt.patient.name),
+      maskedPhone: maskPhone(appt.patient.phone),
+    },
+  };
+}
+
 export async function lookupAppointmentByRef(actor: AuthUser, refCode: string) {
   const appt = await prisma.appointment.findFirst({
     where: {
       refCode: refCode.trim().toUpperCase(),
-      ...(actor.role === 'patient' ? { patientId: actor.sub } : { clinicId: actor.clinicId! }),
+      ...(actor.role === 'patient'
+        ? { patientId: actor.sub }
+        : actor.role === 'doctor'
+          ? { clinicId: actor.clinicId!, doctor: { userId: actor.sub } }
+          : { clinicId: actor.clinicId! }),
     },
     include: {
-      doctor: { select: { specialization: true, user: { select: { name: true } } } },
-      clinic: { select: { id: true, name: true, timezone: true } },
+      doctor: { select: { id: true, specialization: true, roomLabel: true, user: { select: { name: true } } } },
+      clinic: { select: { id: true, name: true, address: true, timezone: true } },
+      service: { select: { name: true, durationMinutes: true } },
       patient: { select: { name: true, phone: true } },
     },
   });

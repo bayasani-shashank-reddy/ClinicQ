@@ -6,6 +6,7 @@ import {
   staffLoginSchema,
   updatePatientPreferencesSchema,
 } from '@clinicq/shared';
+import { env } from '../../config/env.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireRole } from '../../middleware/requireRole.js';
 import { clientIp, rateLimit } from '../../middleware/rateLimit.js';
@@ -13,6 +14,10 @@ import { validate } from '../../middleware/validate.js';
 import * as controller from './controller.js';
 
 export const authRouter = Router();
+
+authRouter.get('/demo-config', (_req, res) => {
+  res.status(200).json({ demoMode: Boolean(env.DEMO_MODE && env.DEMO_PATIENT_CODE) });
+});
 
 const otpPhoneRateLimit = rateLimit({
   prefix: 'otp-phone',

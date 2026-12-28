@@ -69,6 +69,12 @@ export async function getAppointmentPassHandler(req: Request, res: Response): Pr
   res.status(200).json(pass);
 }
 
+export async function getPublicReceiptHandler(req: Request, res: Response): Promise<void> {
+  const { token } = req.body as { token: string };
+  const receipt = await appointmentsService.getPublicAppointmentReceipt(token);
+  res.status(200).json({ receipt });
+}
+
 export async function lookupAppointmentHandler(req: Request, res: Response): Promise<void> {
   const ref = String((req.query as { ref?: string }).ref ?? '');
   const appointment = await appointmentsService.lookupAppointmentByRef(req.user!, ref);

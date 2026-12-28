@@ -25,6 +25,24 @@ const envSchema = z.object({
     .transform((v) => v === 'true'),
 
   CORS_ORIGIN: z.string().min(1).default('http://localhost:5173'),
+  PUBLIC_APP_URL: z.string().url().optional(),
+  SERVE_WEB_DIST: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  RUN_WORKER_IN_PROCESS: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  DEMO_MODE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  DEMO_PATIENT_CODE: z
+    .string()
+    .regex(/^\d{6}$/, 'DEMO_PATIENT_CODE must be a 6-digit code')
+    .optional(),
+  SEED_STAFF_PASSWORD: z.string().min(8).optional(),
 
   CUTOFF_MINUTES: z.coerce.number().int().min(0).max(1440).default(60),
   OTP_TTL_SECONDS: z.coerce.number().int().min(60).max(900).default(300),

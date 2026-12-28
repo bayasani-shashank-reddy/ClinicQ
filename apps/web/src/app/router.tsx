@@ -18,6 +18,9 @@ const DesignSystemPage = React.lazy(() =>
 const WaitingRoomScreen = React.lazy(() =>
   import('@/features/board/WaitingRoomScreen').then((m) => ({ default: m.WaitingRoomScreen })),
 );
+const PassReceiptPage = React.lazy(() =>
+  import('@/features/receipt/PassReceiptPage').then((m) => ({ default: m.PassReceiptPage })),
+);
 const QueueBoard = React.lazy(() =>
   import('@/features/dashboard/QueueBoard').then((m) => ({ default: m.QueueBoard })),
 );
@@ -91,6 +94,7 @@ export function AppRouter() {
           {/* Public Auth & Waiting-Room TV Screen */}
           <Route path="/login" element={<OtpLogin />} />
           <Route path="/staff/login" element={<StaffLogin />} />
+          <Route path="/pass" element={<PassReceiptPage />} />
           <Route path="/board/:clinicSlug" element={<WaitingRoomScreen />} />
 
           {/* Public browsing + Patient booking & live token */}

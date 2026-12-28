@@ -12,6 +12,7 @@ interface AppointmentPassDto {
   appointmentId: string;
   refCode: string;
   qrToken: string;
+  qrUrl?: string;
   expiresAt?: string;
   tokenNo: number;
   status: string;
@@ -39,7 +40,11 @@ export function QrPassCard({
     staleTime: 60_000,
   });
 
-  const qrPayload = passQuery.data?.qrToken ?? '';
+  const qrPayload =
+    passQuery.data?.qrUrl ||
+    (passQuery.data?.qrToken && typeof window !== 'undefined'
+      ? `${window.location.origin}/pass#${encodeURIComponent(passQuery.data.qrToken)}`
+      : passQuery.data?.qrToken ?? '');
 
   React.useEffect(() => {
     let cancelled = false;

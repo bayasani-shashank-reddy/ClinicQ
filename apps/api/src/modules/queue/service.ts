@@ -22,7 +22,7 @@ import { recordAuditLog } from '../../utils/audit.js';
 import { withSerializableRetry } from '../../utils/dbRetry.js';
 import { formatVisitDateInTimezone, fromDbDate, toDbDate } from '../../utils/timezone.js';
 import { estimateWaitTime, type WaitEstimateRange } from '../../utils/waitTime.js';
-import { generateAppointmentRefCode, verifyQrPassToken } from '../appointments/qr.js';
+import { extractQrToken, generateAppointmentRefCode, verifyQrPassToken } from '../appointments/qr.js';
 import { invalidateClinicDoctorsCache } from '../clinics/service.js';
 import {
   createOutboxNotificationsTx,
@@ -678,8 +678,92 @@ export async function checkInAppointment(
   return updated;
 }
 
+export async function inspectByQrOrRef(
+  actor: { sub: string; role: Role; clinicId: string },
+  rawCode: string,
+) {
+  const trimmed = extractQrToken(rawCode);
+  let apptId: string | null = null;
+  let expectedRef: string | null = null;
+
+  if (trimmed.startsWith('v2.') || trimmed.startsWith('v1.')) {
+    const verified = verifyQrPassToken(trimmed);
+    if (!verified.valid) {
+      if (verified.reason === 'expired') {
+        throw new AppError(
+          410,
+          'QR_EXPIRED',
+          'QR pass has expired; look up the appointment using its reference code',
+        );
+      }
+      throw new AppError(401, 'INVALID_QR_TOKEN', 'QR pass signature is invalid or tampered with');
+    }
+    apptId = verified.appointmentId;
+    expectedRef = verified.refCode;
+  } else if (!/^CQ-[A-Z0-9]{4,12}$/i.test(trimmed)) {
+    throw new AppError(400, 'INVALID_QR_TOKEN', 'Not a valid ClinicQ QR pass or reference code');
+  }
+
+  const appt = await prisma.appointment.findFirst({
+    where: apptId ? { id: apptId } : { refCode: trimmed.toUpperCase(), clinicId: actor.clinicId },
+    include: {
+      doctor: {
+        select: {
+          id: true,
+          userId: true,
+          specialization: true,
+          roomLabel: true,
+          user: { select: { name: true } },
+        },
+      },
+      clinic: { select: { id: true, name: true, address: true, timezone: true } },
+      service: { select: { name: true, durationMinutes: true } },
+      patient: { select: { name: true, phone: true } },
+    },
+  });
+
+  if (!appt) {
+    throw new AppError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found for this pass');
+  }
+  if (expectedRef && appt.refCode && appt.refCode !== expectedRef) {
+    throw new AppError(401, 'INVALID_QR_TOKEN', 'QR pass reference mismatch');
+  }
+  if (appt.clinicId !== actor.clinicId) {
+    throw new AppError(403, 'WRONG_CLINIC', 'This appointment pass belongs to another clinic');
+  }
+  if (actor.role === 'doctor' && appt.doctor.userId !== actor.sub) {
+    throw new AppError(
+      403,
+      'FORBIDDEN',
+      'Doctors can only inspect passes for their own patients',
+    );
+  }
+
+  return {
+    id: appt.id,
+    refCode: appt.refCode,
+    tokenNo: appt.tokenNo,
+    status: appt.status,
+    visitDate: fromDbDate(appt.visitDate),
+    slotStart: appt.slotStart.toISOString(),
+    slotEnd: appt.slotEnd.toISOString(),
+    patient: appt.patient,
+    doctor: {
+      id: appt.doctor.id,
+      specialization: appt.doctor.specialization,
+      roomLabel: appt.doctor.roomLabel,
+      user: { name: appt.doctor.user.name },
+    },
+    clinic: appt.clinic,
+    service: appt.service,
+    canCheckIn:
+      (actor.role === 'receptionist' || actor.role === 'admin') &&
+      canTransition(appt.status, 'checked_in'),
+  };
+}
+
 export async function checkInByQrOrRef(clinicId: string, actorUserId: string, code: string) {
-  const trimmed = code.trim();
+  const trimmed = extractQrToken(code);
   let appointmentId: string | null = null;
 
   if (trimmed.startsWith('v2.') || trimmed.startsWith('v1.')) {

@@ -19,7 +19,11 @@ async function main(): Promise<void> {
     );
   }
   const tz = 'Asia/Kolkata';
-  const passwordHash = await bcrypt.hash('ClinicQ@123', 10);
+  const rawSeedPassword = process.env.SEED_STAFF_PASSWORD?.trim();
+  if (!rawSeedPassword && process.env.NODE_ENV === 'production') {
+    throw new Error('SEED_STAFF_PASSWORD environment variable is required in production');
+  }
+  const passwordHash = await bcrypt.hash(rawSeedPassword || 'ClinicQ@123', 10);
 
   await prisma.user.upsert({
     where: { email: 'sysadmin@clinicq.in' },

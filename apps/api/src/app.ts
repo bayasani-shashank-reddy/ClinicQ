@@ -1,3 +1,6 @@
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
@@ -83,6 +86,28 @@ export function createApp() {
   });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const webDist = path.resolve(__dirname, '../../web/dist');
+  const hasWebDist = env.SERVE_WEB_DIST && fs.existsSync(webDist);
+
+  // In single-service mode, browser HTML navigations to SPA paths that share a prefix
+  // with API routes (/appointments, /notifications, /board/:clinicSlug) must serve index.html.
+  if (hasWebDist) {
+    app.use((req, res, next) => {
+      const wantsHtml =
+        req.method === 'GET' &&
+        Boolean(req.headers.accept?.includes('text/html')) &&
+        (req.path === '/appointments' ||
+          req.path === '/notifications' ||
+          req.path.startsWith('/board/'));
+      if (wantsHtml) {
+        res.sendFile(path.join(webDist, 'index.html'));
+        return;
+      }
+      next();
+    });
+  }
+
   app.use('/auth', authRouter);
   app.use('/clinics', clinicsRouter);
   app.use('/doctors', doctorsRouter);
@@ -102,6 +127,40 @@ export function createApp() {
   app.use('/analytics', analyticsRouter);
   app.use('/feedback', feedbackRouter);
   app.use('/admin', adminHealthRouter);
+
+  if (hasWebDist) {
+    app.use(express.static(webDist));
+    app.get('/{*splat}', (req, res, next) => {
+      if (
+        req.path.startsWith('/auth') ||
+        req.path.startsWith('/clinics') ||
+        req.path.startsWith('/doctors') ||
+        req.path.startsWith('/slots') ||
+        req.path.startsWith('/appointments') ||
+        req.path.startsWith('/queue') ||
+        req.path.startsWith('/walk-ins') ||
+        req.path.startsWith('/board/') ||
+        req.path.startsWith('/webhooks') ||
+        req.path.startsWith('/services') ||
+        (req.path.startsWith('/staff/') && Boolean(req.headers.accept?.includes('application/json'))) ||
+        req.path.startsWith('/waitlist') ||
+        req.path.startsWith('/voice') ||
+        req.path.startsWith('/notifications') ||
+        req.path.startsWith('/analytics') ||
+        req.path.startsWith('/feedback') ||
+        (req.path.startsWith('/admin/') && Boolean(req.headers.accept?.includes('application/json'))) ||
+        req.path.startsWith('/socket.io') ||
+        req.path.startsWith('/docs') ||
+        req.path === '/openapi.json' ||
+        req.path === '/health' ||
+        req.path === '/ready'
+      ) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(webDist, 'index.html'));
+    });
+  }
 
   app.use((_req, _res, next) => {
     next(new AppError(404, 'NOT_FOUND', 'Route not found'));

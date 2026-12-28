@@ -19,18 +19,22 @@ interface LookupAppointmentDto {
   status: AppointmentStatus;
   slotStart: string;
   patient: { name: string; phone: string };
-  doctor: { user: { name: string } };
-  clinic: { timezone: string };
+  doctor: { specialization?: string; roomLabel?: string | null; user: { name: string } };
+  clinic: { name?: string; timezone: string };
+  service?: { name: string; durationMinutes: number } | null;
+  canCheckIn?: boolean;
 }
 
 export function QrCheckInDialog({
   open,
   onClose,
   doctorId,
+  canCheckIn = true,
 }: {
   open: boolean;
   onClose: () => void;
   doctorId: string;
+  canCheckIn?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const { showToast } = useToast();
@@ -76,10 +80,26 @@ export function QrCheckInDialog({
     };
   }, [open, stopCamera]);
 
+  const inspectMutation = useMutation({
+    mutationFn: (code: string) =>
+      apiFetch<{ appointment: LookupAppointmentDto }>('/queue/inspect-by-code', {
+        method: 'POST',
+        body: { code },
+      }),
+    onSuccess: (res) => {
+      setScanError(null);
+      setPreviewAppt(res.appointment);
+    },
+    onError: (err) => {
+      setPreviewAppt(null);
+      setScanError(err instanceof ApiError ? err.message : t('qr.decodeError'));
+    },
+  });
+
   const startCamera = async () => {
     setScanError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
-      setScanError(t('qr.cameraUnsupported'));
+      setScanError('No camera is available on this device or browser. Upload a QR image or enter the reference code.');
       return;
     }
 
@@ -113,9 +133,11 @@ export function QrCheckInDialog({
                 inversionAttempts: 'dontInvert',
               });
               if (decoded?.data) {
-                setCheckInCode(decoded.data.trim());
+                const raw = decoded.data.trim();
+                setCheckInCode(raw);
                 stopCamera();
                 showToast(t('qr.qrScannedToast'), 'success');
+                inspectMutation.mutate(raw);
                 return;
               }
             }
@@ -125,9 +147,18 @@ export function QrCheckInDialog({
 
         rafRef.current = window.requestAnimationFrame(scanFrame);
       });
-    } catch {
+    } catch (err) {
       stopCamera();
-      setScanError(t('qr.cameraError'));
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        setScanError(
+          'Camera permission was denied. Allow camera access in your browser settings, upload a QR image, or enter the reference code.',
+        );
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        setScanError('No camera was found on this device. Upload a QR image or enter the reference code.');
+      } else {
+        setScanError(t('qr.cameraError'));
+      }
     }
   };
 
@@ -162,8 +193,10 @@ export function QrCheckInDialog({
         setScanError(t('qr.decodeError'));
         return;
       }
-      setCheckInCode(decoded.data.trim());
+      const raw = decoded.data.trim();
+      setCheckInCode(raw);
       showToast(t('qr.qrScannedToast'), 'success');
+      inspectMutation.mutate(raw);
     } catch {
       setScanError(t('qr.decodeError'));
     }
@@ -263,7 +296,13 @@ export function QrCheckInDialog({
           className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (checkInCode.trim()) checkInMutation.mutate();
+            const val = checkInCode.trim();
+            if (!val) return;
+            if (canCheckIn) {
+              checkInMutation.mutate();
+            } else {
+              inspectMutation.mutate(val);
+            }
           }}
         >
           <div className="flex gap-2">
@@ -278,7 +317,7 @@ export function QrCheckInDialog({
               aria-label={t('qr.staffCheckInTitle')}
               required
             />
-            {looksLikeRefCode && (
+            {looksLikeRefCode ? (
               <Button
                 type="button"
                 variant="outline"
@@ -288,25 +327,47 @@ export function QrCheckInDialog({
               >
                 <Search className="h-4 w-4" aria-hidden="true" />
               </Button>
+            ) : (
+              checkInCode.trim().length >= 4 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  loading={inspectMutation.isPending}
+                  onClick={() => inspectMutation.mutate(checkInCode.trim())}
+                  aria-label="Inspect QR pass"
+                >
+                  <Search className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              )
             )}
           </div>
 
           {previewAppt && (
-            <div className="flex items-center justify-between gap-3 rounded-input border border-brand-border bg-brand-soft/40 p-3 text-xs">
-              <div>
+            <div className="space-y-1.5 rounded-input border border-brand-border bg-brand-soft/40 p-3 text-xs">
+              <div className="flex items-center justify-between gap-3">
                 <p className="font-bold text-ink-primary">
                   #{previewAppt.tokenNo} · {previewAppt.patient.name}
                 </p>
-                <p className="text-ink-secondary">
-                  {previewAppt.doctor.user.name} ·{' '}
-                  {formatClinicTime(
-                    previewAppt.slotStart,
-                    previewAppt.clinic.timezone,
-                    i18n.language,
-                  )}
-                </p>
+                <StatusBadge status={previewAppt.status} />
               </div>
-              <StatusBadge status={previewAppt.status} />
+              <p className="text-ink-secondary">
+                {previewAppt.patient.phone}
+                {previewAppt.refCode ? ` · ${previewAppt.refCode}` : ''}
+              </p>
+              <p className="text-ink-secondary">
+                {previewAppt.doctor.user.name}
+                {previewAppt.doctor.roomLabel ? ` · ${previewAppt.doctor.roomLabel}` : ''} ·{' '}
+                {formatClinicTime(
+                  previewAppt.slotStart,
+                  previewAppt.clinic.timezone,
+                  i18n.language,
+                )}
+              </p>
+              {previewAppt.service && (
+                <p className="text-ink-secondary">
+                  {previewAppt.service.name} ({previewAppt.service.durationMinutes} min)
+                </p>
+              )}
             </div>
           )}
 
@@ -323,9 +384,15 @@ export function QrCheckInDialog({
             <Button type="button" variant="outline" onClick={onClose}>
               {t('app.cancel')}
             </Button>
-            <Button type="submit" loading={checkInMutation.isPending}>
-              {t('dashboard.checkIn')}
-            </Button>
+            {canCheckIn ? (
+              <Button type="submit" loading={checkInMutation.isPending}>
+                {t('dashboard.checkIn')}
+              </Button>
+            ) : (
+              <Button type="submit" loading={inspectMutation.isPending}>
+                Inspect Pass
+              </Button>
+            )}
           </div>
         </form>
       </div>

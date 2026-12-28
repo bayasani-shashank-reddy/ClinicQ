@@ -36,6 +36,13 @@ export function OtpLogin() {
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
   const [resendSeconds, setResendSeconds] = React.useState(0);
+  const [demoMode, setDemoMode] = React.useState(false);
+
+  React.useEffect(() => {
+    apiFetch<{ demoMode: boolean }>('/auth/demo-config', { skipAuthRefresh: true })
+      .then((res) => setDemoMode(Boolean(res.demoMode)))
+      .catch(() => setDemoMode(false));
+  }, []);
 
   React.useEffect(() => {
     if (resendSeconds <= 0) return;
@@ -134,6 +141,16 @@ export function OtpLogin() {
           <CardContent className="p-6 sm:p-7">
             <h1 className="text-xl font-bold text-ink-primary">{t('auth.patientTitle')}</h1>
             <p className="mt-1 text-sm text-ink-secondary">{t('auth.patientSubtitle')}</p>
+
+            {demoMode && (
+              <div
+                role="note"
+                className="mt-3 rounded-input border border-brand-border bg-brand-soft/40 px-3 py-2 text-xs font-medium text-brand"
+              >
+                Demo mode is active: enter your 6-digit demo patient access code on the next step
+                (no real SMS is sent).
+              </div>
+            )}
 
             {step === 'phone' ? (
               <form onSubmit={handleRequestOtp} className="mt-5 space-y-4">
