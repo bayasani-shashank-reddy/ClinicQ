@@ -1,0 +1,61 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+
+title ClinicQ - Sequence Diagram: QR Scanning & Receptionist Check-In
+
+actor Receptionist
+participant "QrCheckInDialog\n(jsQR + React)" as UI
+participant "QueueRouter\n(check-in-by-code)" as Router
+participant "QrTokenService\n(appointments/qr.ts)" as QR
+participant "QueueService\n(queue/service.ts)" as Queue
+database "PostgreSQL 16" as DB
+participant "Socket.io\nServer" as Socket
+
+alt Camera Scan or PNG Upload
+  Receptionist -> UI : Scan patient mobile QR pass / upload QR PNG
+  UI -> UI : jsQR() decodes payload "v2.<id>.<ref>.<exp>.<sig>"
+else Manual Reference Code Lookup
+  Receptionist -> UI : Type "CQ-XXXXXX" & click Lookup
+  UI -> Router : GET /appointments/lookup?ref=CQ-XXXXXX
+  Router --> UI : Preview patient, token & status
+end
+
+Receptionist -> UI : Submit Check-In
+UI -> Router : POST /queue/check-in-by-code { code }
+Router -> Queue : checkInByQrOrRef(clinicId, actorUserId, code)
+
+alt Code starts with "v2." or "v1."
+  Queue -> QR : verifyQrPassToken(code, now)
+  QR -> QR : Split parts & HMAC-SHA256(QR_SIGNING_SECRET)\ncrypto.timingSafeEqual(expected, provided)
+  alt Invalid Signature
+    QR --> UI : 401 INVALID_QR_TOKEN
+  else Expired Token
+    QR --> UI : 410 QR_EXPIRED
+  else Signature & Expiry Valid
+    Queue -> DB : findUnique appointment(verified.appointmentId)
+    alt Appointment belongs to another clinic
+      Queue --> UI : 403 WRONG_CLINIC
+    end
+  end
+else Plain reference code "CQ-..."
+  Queue -> DB : findFirst({ refCode, clinicId })
+end
+
+Queue -> DB : BEGIN TX: checkInAppointment(clinicId, actorId, apptId)
+DB -> DB : canTransition(appt.status, 'checked_in')
+alt Already checked_in / in_consultation / completed
+  DB --> UI : 409 ALREADY_CHECKED_IN
+else Eligible ('booked')
+  DB -> DB : Upsert DoctorDay & compute isArrivalPastGracePeriod()
+  DB -> DB : computeQueueMetricsForDay() -> [predictedWaitMin, Max]
+  DB -> DB : UPDATE Appointment SET status='checked_in', checkedInAt=now
+  DB -> DB : recordQueueEvent('QUEUE_CHECK_IN') + recordAuditLog(SHA-256 chain)
+  DB --> Queue : COMMIT
+  Queue -> Socket : broadcastDoctorDayUpdate(doctorId, visitDate)\n(emits queue:updated, token:updated, board:updated)
+  Queue --> UI : 200 { appointment }
+end
+
+@enduml

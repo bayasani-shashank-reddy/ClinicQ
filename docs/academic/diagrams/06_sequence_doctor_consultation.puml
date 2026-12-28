@@ -1,0 +1,49 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+
+title ClinicQ - Sequence Diagram: Doctor Consultation Progression
+
+actor Doctor
+participant "QueueBoard\n(React)" as UI
+participant "QueueService\n(queue/service.ts)" as Queue
+participant "FairnessEngine\n(fairness.ts)" as Fairness
+database "PostgreSQL 16\n(Serializable TX)" as DB
+participant "Socket.io\nServer" as Socket
+actor "Patient (LiveToken) &\nTV Waiting Board" as Views
+
+== Step 1: Call Next Checked-In Patient ==
+Doctor -> UI : Click "Call Next"
+UI -> Queue : POST /queue/doctor/:id/call-next
+Queue -> DB : BEGIN SERIALIZABLE TX
+DB -> DB : Assert clinicId & doctor.userId === actorUserId (else 403)
+DB -> DB : Assert dayState.queueStatus != 'paused' (else 409 QUEUE_PAUSED)
+DB -> DB : Assert no active 'in_consultation' (else 409 CONSULTATION_IN_PROGRESS)
+DB -> DB : Fetch candidates WHERE status='checked_in'
+Queue -> Fairness : selectNextPatient(candidates, dayState.fairnessPolicy)
+Fairness --> Queue : Selected Appointment (next)
+Queue -> DB : Compute actualWaitMinutes = now - checkedInAt
+DB -> DB : UPDATE Appointment SET status='in_consultation', consultStartedAt=now
+DB -> DB : UPDATE DoctorDay SET nowServingToken = next.tokenNo
+DB -> DB : recordQueueEvent('QUEUE_CALL_NEXT') + recordAuditLog()
+DB --> Queue : COMMIT
+Queue -> Socket : broadcastDoctorDayUpdate()
+Socket --> Views : Push token:updated (patientsAhead, waitEstimate)\nPush board:updated (#nowServingToken, roomLabel)
+Queue -> Queue : Trigger turn_near notification if patientsAhead <= 2
+Queue --> UI : 200 { appointment }
+
+== Step 2: Complete Consultation ==
+Doctor -> UI : Finish consultation & click "Complete"
+UI -> Queue : POST /queue/:appointmentId/complete
+Queue -> DB : BEGIN TX
+DB -> DB : Assert doctor.userId === actorUserId & canTransition(status, 'completed')
+DB -> DB : UPDATE Appointment SET status='completed', consultEndedAt=now
+DB -> DB : recordQueueEvent('QUEUE_COMPLETE') + recordAuditLog()
+DB --> Queue : COMMIT
+Queue -> Socket : broadcastDoctorDayUpdate()
+Socket --> Views : Push token:updated (status='completed')
+Queue --> UI : 200 { appointment }
+
+@enduml

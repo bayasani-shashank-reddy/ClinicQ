@@ -1,0 +1,275 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+skinparam linetype ortho
+
+title ClinicQ - Entity-Relationship Diagram (Prisma / PostgreSQL 16 Schema)
+
+entity "clinics" as clinics {
+  *id : uuid <<PK>>
+  --
+  *name : text
+  *address : text
+  *phone : text
+  *timezone : text
+  *slug : text <<UK>>
+  settings : jsonb
+}
+
+entity "users" as users {
+  *id : uuid <<PK>>
+  --
+  *role : Role
+  *name : text
+  *phone : text <<UK>>
+  email : text <<UK>>
+  password_hash : text
+  clinic_id : uuid <<FK>>
+  permissions : jsonb
+  consent_accepted_at : timestamptz
+  opted_out : boolean
+  deleted_at : timestamptz
+}
+
+entity "user_sessions" as user_sessions {
+  *id : uuid <<PK>>
+  --
+  *user_id : uuid <<FK>>
+  *jti : text <<UK>>
+  ip_address : text
+  expires_at : timestamptz
+  revoked_at : timestamptz
+}
+
+entity "otp_challenges" as otp_challenges {
+  *phone : text <<PK>>
+  --
+  *otp_hash : text
+  *attempts : int
+  *expires_at : timestamptz
+}
+
+entity "clinic_services" as clinic_services {
+  *id : uuid <<PK>>
+  --
+  *clinic_id : uuid <<FK>>
+  *name : text
+  *duration_minutes : int
+  *buffer_minutes : int
+  *is_active : boolean
+}
+
+entity "doctors" as doctors {
+  *id : uuid <<PK>>
+  --
+  *clinic_id : uuid <<FK>>
+  *user_id : uuid <<FK, UK>>
+  *specialization : text
+  *slot_minutes : int
+  *avg_consult_minutes : int
+  room_label : text
+  draft_ranges : jsonb
+  *is_active : boolean
+}
+
+entity "doctor_schedules" as doctor_schedules {
+  *id : uuid <<PK>>
+  --
+  *doctor_id : uuid <<FK>>
+  *weekday : int
+  *start_time : text
+  *end_time : text
+}
+
+entity "schedule_exceptions" as schedule_exceptions {
+  *id : uuid <<PK>>
+  --
+  *doctor_id : uuid <<FK>>
+  *date : date
+  *kind : ExceptionKind
+  start_time : text
+  end_time : text
+  *approval_status : text
+  requested_by_user_id : uuid
+}
+
+entity "appointments" as appointments {
+  *id : uuid <<PK>>
+  --
+  *clinic_id : uuid <<FK>>
+  *doctor_id : uuid <<FK>>
+  *patient_id : uuid <<FK>>
+  service_id : uuid <<FK>>
+  *visit_date : date
+  *slot_start : timestamptz
+  *slot_end : timestamptz
+  *token_no : int
+  *status : AppointmentStatus
+  *source : AppointmentSource
+  ref_code : text <<UK>>
+  qr_token : text
+  queue_priority : int
+  is_late_arrival : boolean
+  idempotency_key : text
+}
+
+entity "doctor_days" as doctor_days {
+  *doctor_id : uuid <<PK, FK>>
+  *visit_date : date <<PK>>
+  --
+  *now_serving_token : int
+  *next_token_no : int
+  *event_seq : bigint
+  *queue_status : QueueStatus
+  *grace_period_minutes : int
+  *fairness_policy : text
+  room_label : text
+}
+
+entity "queue_events" as queue_events {
+  *id : uuid <<PK>>
+  --
+  *clinic_id : uuid <<FK>>
+  *doctor_id : uuid <<FK>>
+  *visit_date : date
+  appointment_id : uuid <<FK>>
+  actor_user_id : uuid <<FK>>
+  *event_type : text
+  *event_seq : bigint
+  reason_code : text
+}
+
+entity "appointment_waitlist" as waitlist {
+  *id : uuid <<PK>>
+  --
+  *clinic_id : uuid <<FK>>
+  *doctor_id : uuid <<FK>>
+  *patient_id : uuid <<FK>>
+  service_id : uuid <<FK>>
+  *visit_date : date
+  *status : WaitlistStatus
+  offered_slot_start : timestamptz
+  offer_expires_at : timestamptz
+}
+
+entity "notifications" as notifications {
+  *id : uuid <<PK>>
+  --
+  *appointment_id : uuid <<FK>>
+  outbox_id : uuid <<UK>>
+  *type : NotificationType
+  *channel : NotificationChannel
+  *status : NotificationStatus
+  provider_msg_id : text
+}
+
+entity "notification_outbox" as notification_outbox {
+  *id : uuid <<PK>>
+  --
+  *appointment_id : uuid
+  *clinic_id : uuid
+  *patient_id : uuid
+  *type : NotificationType
+  *status : OutboxStatus
+  payload : jsonb
+}
+
+entity "webhook_events" as webhook_events {
+  *id : uuid <<PK>>
+  --
+  *provider : text
+  *event_key : text
+  *payload_hash : text
+}
+
+entity "notification_templates" as notification_templates {
+  *id : uuid <<PK>>
+  --
+  *clinic_id : uuid <<FK>>
+  *type : NotificationType
+  *locale : text
+  *channel : NotificationChannel
+  *body : text
+}
+
+entity "patient_feedback" as patient_feedback {
+  *id : uuid <<PK>>
+  --
+  *clinic_id : uuid <<FK>>
+  *doctor_id : uuid <<FK>>
+  *appointment_id : uuid <<FK, UK>>
+  *patient_id : uuid <<FK>>
+  *rating : int
+  comment : text
+}
+
+entity "system_health_events" as system_health_events {
+  *id : uuid <<PK>>
+  --
+  clinic_id : uuid <<FK>>
+  *component : text
+  *status : text
+  *summary : text
+}
+
+entity "audit_logs" as audit_logs {
+  *id : uuid <<PK>>
+  --
+  *clinic_id : uuid <<FK>>
+  actor_user_id : uuid <<FK>>
+  *action : text
+  *entity_type : text
+  *entity_id : text
+  previous_hash : text
+  entry_hash : text
+}
+
+entity "shift_handovers" as shift_handovers {
+  *id : uuid <<PK>>
+  --
+  *clinic_id : uuid <<FK>>
+  *author_user_id : uuid <<FK>>
+  *shift_label : text
+  *summary : text
+  *pending_count_snapshot : int
+}
+
+clinics ||--o{ users
+clinics ||--o{ clinic_services
+clinics ||--o{ doctors
+clinics ||--o{ appointments
+clinics ||--o{ waitlist
+clinics ||--o{ queue_events
+clinics ||--o{ notification_templates
+clinics ||--o{ patient_feedback
+clinics ||--o{ system_health_events
+clinics ||--o{ audit_logs
+clinics ||--o{ shift_handovers
+
+users ||--o{ user_sessions
+users ||--o| doctors
+users ||--o{ appointments
+users ||--o{ waitlist
+users ||--o{ queue_events
+users ||--o{ patient_feedback
+users ||--o{ audit_logs
+users ||--o{ shift_handovers
+
+doctors ||--o{ doctor_schedules
+doctors ||--o{ schedule_exceptions
+doctors ||--o{ appointments
+doctors ||--o{ doctor_days
+doctors ||--o{ queue_events
+doctors ||--o{ waitlist
+doctors ||--o{ patient_feedback
+
+clinic_services ||--o{ appointments
+clinic_services ||--o{ waitlist
+
+appointments ||--o{ queue_events
+appointments ||--o{ notifications
+appointments ||--o| patient_feedback
+
+@enduml

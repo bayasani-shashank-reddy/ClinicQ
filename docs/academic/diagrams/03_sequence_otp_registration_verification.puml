@@ -1,0 +1,64 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+
+title ClinicQ - Sequence Diagram: Patient Registration & OTP Verification
+
+actor Patient
+participant "OtpLogin\n(React UI)" as UI
+participant "AuthRouter &\nRateLimiter" as Router
+participant "AuthService\n(auth/service.ts)" as Service
+database "Redis 7" as Redis
+database "PostgreSQL 16\n(Prisma)" as DB
+participant "BullMQ & Provider\n(Meta WA / MSG91 / Mock)" as Provider
+
+== Step 1: Request 6-Digit OTP ==
+Patient -> UI : Enter mobile (+91) & click Send OTP
+UI -> Router : POST /auth/otp/request { phone }
+Router -> Router : Validate E.164 & check IP/phone limits
+Router -> Service : requestPatientOtp(phone)
+Service -> Redis : TTL otp_cooldown:{phone}
+alt Cooldown active
+  Service --> UI : 429 OTP_RESEND_COOLDOWN
+else Eligible
+  Service -> DB : findUnique user by phone
+  alt Staff role exists
+    Service --> UI : 200 Generic Response (enumeration guard)
+  else Patient or new user
+    Service -> Service : otp = crypto.randomInt(100000..999999)\notpHash = HMAC-SHA256(OTP_SECRET, phone:otp)
+    Service -> DB : upsert otp_challenges (otpHash, attempts=0, expiresAt)
+    Service -> Redis : SET otp:{phone}, DEL otp_attempts:{phone}, SET otp_cooldown:{phone}
+    Service -> Provider : enqueueOtpMessage(phone, otp, ttlMinutes)
+    Provider --> Patient : Deliver WhatsApp Cloud / MSG91 SMS OTP
+    Service --> UI : 200 { expiresInSeconds, deliveryChannel }
+  end
+end
+
+== Step 2: Verify OTP & New Patient Onboarding ==
+Patient -> UI : Enter 6-digit OTP
+UI -> Router : POST /auth/otp/verify { phone, otp }
+Router -> Service : verifyPatientOtp(input, sessionMeta)
+Service -> Redis : GET otp:{phone} (fallback: DB otp_challenges)
+Service -> Redis : INCR otp_attempts:{phone} (or DB atomic update)
+Service -> Service : crypto.timingSafeEqual(expectedHash, actualHash)
+alt Mismatch / Max Attempts
+  Service --> UI : 401 INVALID_OTP / 429 OTP_MAX_ATTEMPTS
+else OTP Valid
+  Service -> DB : user.findUnique({ where: { phone } })
+  alt New patient & missing name/consentAccepted
+    Service -> Redis : DECR otp_attempts:{phone}
+    Service --> UI : 422 ONBOARDING_REQUIRED
+    Patient -> UI : Enter full name & check DPDP Consent
+    UI -> Router : POST /auth/otp/verify { phone, otp, name, consentAccepted: true }
+    Router -> Service : verifyPatientOtp(input, sessionMeta)
+    Service -> DB : Clear otp_challenges + create User (role='patient', consentAcceptedAt)
+  else Existing patient
+    Service -> DB : Clear otp_challenges + verify !deletedAt
+  end
+  Service -> DB : Create UserSession (jti) + mirror session in Redis
+  Service --> UI : 200 { accessToken (JWT), user } + Set-Cookie HttpOnly refreshToken
+end
+
+@enduml

@@ -1,0 +1,88 @@
+@startuml
+left to right direction
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+skinparam packageStyle rectangle
+
+title ClinicQ - Use Case Diagram (Implemented Architecture)
+
+actor "Patient" as Patient
+actor "Receptionist" as Receptionist
+actor "Doctor" as Doctor
+actor "Clinic Admin" as ClinicAdmin
+actor "System Admin" as SystemAdmin
+actor "Meta WhatsApp / MSG91" as MessagingGW <<secondary>>
+
+rectangle "ClinicQ Platform (Non-EMR)" {
+  usecase "Request & Verify Mobile OTP" as UC_OTP
+  usecase "Accept DPDP Privacy Consent" as UC_DPDP
+  usecase "Browse Clinics, Doctors & Smart Slots" as UC_Browse
+  usecase "Book Appointment & Generate QR Pass" as UC_Book
+  usecase "Acquire 120s Soft Slot Hold" as UC_Hold
+  usecase "Reschedule / Cancel Appointment" as UC_Cancel
+  usecase "Join Waitlist & Accept/Decline Offer" as UC_Waitlist
+  usecase "Track Live Token & Export/Delete DPDP Data" as UC_Track
+  usecase "Rate Completed Consultation" as UC_Feedback
+
+  usecase "Scan v2 QR / Lookup Ref & Check In" as UC_CheckIn
+  usecase "Register Walk-In Patient" as UC_WalkIn
+  usecase "Override Queue Priority (with Reason)" as UC_Override
+  usecase "Log Shift Handover Note" as UC_Handover
+
+  usecase "View Own Queue & Call Next Patient" as UC_CallNext
+  usecase "Complete Visit / Mark No-Show" as UC_Complete
+  usecase "Pause / Resume Queue (Delay Broadcast)" as UC_Pause
+  usecase "Request Leave Exception" as UC_ReqLeave
+  usecase "Update Consultation Room Label" as UC_Room
+  usecase "View Clinic Analytics & Peak Heatmap" as UC_Analytics
+
+  usecase "Manage Clinic Profile, Services & Staff Permissions" as UC_Settings
+  usecase "Manage Doctors, Draft/Publish Schedules" as UC_Schedule
+  usecase "Approve/Reject Leave & Bulk Holiday Closure" as UC_LeaveAdmin
+  usecase "Reassign Substitute Doctor" as UC_Reassign
+  usecase "Export CSV & Monitor Health / DLQ" as UC_Health
+
+  usecase "Monitor Cross-Clinic Platform Overview & Users" as UC_SysAdmin
+}
+
+Patient --> UC_OTP
+UC_OTP ..> UC_DPDP : <<include>>
+Patient --> UC_Browse
+Patient --> UC_Book
+UC_Hold ..> UC_Book : <<extend>>
+Patient --> UC_Cancel
+Patient --> UC_Waitlist
+Patient --> UC_Track
+Patient --> UC_Feedback
+
+Receptionist --> UC_CheckIn
+Receptionist --> UC_WalkIn
+Receptionist --> UC_Override
+Receptionist --> UC_Pause
+Receptionist --> UC_Handover
+
+Doctor --> UC_CallNext
+Doctor --> UC_Complete
+Doctor --> UC_Pause
+Doctor --> UC_ReqLeave
+Doctor --> UC_Room
+Doctor --> UC_Analytics
+
+ClinicAdmin --> UC_Settings
+ClinicAdmin --> UC_Schedule
+ClinicAdmin --> UC_LeaveAdmin
+ClinicAdmin --> UC_Reassign
+ClinicAdmin --> UC_Health
+ClinicAdmin --> UC_Analytics
+
+SystemAdmin --> UC_SysAdmin
+SystemAdmin --> UC_Health
+
+UC_OTP --> MessagingGW
+UC_Book --> MessagingGW
+UC_Pause --> MessagingGW
+UC_Reassign --> MessagingGW
+
+@enduml

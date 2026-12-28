@@ -1,0 +1,56 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+
+title ClinicQ - UML Deployment Diagram (Docker Compose & Node Runtime)
+
+node "Client Devices\n(Mobile PWA / Clinic PC / TV Kiosk)" as ClientNode {
+  artifact "React 19 Vite PWA Bundle\n(jsQR, qrcode, Socket.io-client)" as WebArtifact
+}
+
+node "Application Host (Node.js >= 20 LTS)" as AppHost {
+  node "Web Dev / Static Server (:5173 / CDN)" as WebNode {
+    artifact "apps/web (dist / Vite)" as DistArtifact
+  }
+  node "API Server Process (:4000)" as ApiNode {
+    artifact "apps/api/dist/server.js\n(Express 5 + Socket.io Server)" as ApiArtifact
+  }
+  node "Background Worker Process" as WorkerNode {
+    artifact "apps/api/dist/worker.js\n(BullMQ Reminder & Recovery Workers)" as WorkerArtifact
+  }
+}
+
+node "Docker Engine Host (docker-compose.yml)" as DockerHost {
+  node "Container: clinicq-postgres\n(postgres:16-alpine :5432)" as PgContainer {
+    database "clinicq DB\n(20 Tables, Partial Indexes)" as PgDB
+  }
+  folder "Docker Volume:\nclinicq_pgdata" as PgVol
+
+  node "Container: clinicq-redis\n(redis:7-alpine :6379)" as RedisContainer {
+    database "Redis AOF Store\n(noeviction)" as RedisDB
+  }
+  folder "Docker Volume:\nclinicq_redisdata" as RedisVol
+}
+
+cloud "External Messaging Gateways" as CloudGW {
+  node "Meta WhatsApp Cloud API (v21.0)" as MetaCloud
+  node "MSG91 SMS Fallback API" as Msg91
+}
+
+ClientNode --> WebNode : HTTPS GET static PWA
+ClientNode --> ApiNode : HTTPS REST & WebSocket (:4000)
+
+ApiNode --> PgContainer : TCP 5432 (Prisma Pool)
+ApiNode --> RedisContainer : TCP 6379 (ioredis + Pub/Sub)
+WorkerNode --> PgContainer : TCP 5432 (Outbox / No-Show Sweep)
+WorkerNode --> RedisContainer : TCP 6379 (BullMQ Queues)
+
+PgContainer -- PgVol : persistent mount
+RedisContainer -- RedisVol : AOF mount
+
+WorkerNode --> MetaCloud : HTTPS POST /messages
+WorkerNode --> Msg91 : HTTPS SMS Fallback
+
+@enduml

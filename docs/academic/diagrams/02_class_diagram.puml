@@ -1,0 +1,178 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+skinparam classAttributeIconSize 0
+skinparam nodesep 55
+skinparam ranksep 60
+hide circle
+
+title ClinicQ - Domain & Service Class Diagram (Implemented Model)
+
+enum Role {
+  patient
+  doctor
+  receptionist
+  admin
+  system_admin
+}
+
+enum AppointmentStatus {
+  booked
+  checked_in
+  in_consultation
+  completed
+  cancelled
+  no_show
+}
+
+class Clinic {
+  +id: UUID
+  +name: String
+  +slug: String
+  +timezone: String
+  +settings: JSON
+}
+
+class User {
+  +id: UUID
+  +role: Role
+  +name: String
+  +phone: String
+  +email: String?
+  +clinicId: UUID?
+  +permissions: JSON
+  +optedOut: Boolean
+  +deletedAt: DateTime?
+}
+
+class Doctor {
+  +id: UUID
+  +clinicId: UUID
+  +userId: UUID
+  +specialization: String
+  +roomLabel: String?
+  +slotMinutes: Int
+  +avgConsultMinutes: Int
+  +draftRanges: JSON?
+  +isActive: Boolean
+}
+
+class DoctorSchedule {
+  +id: UUID
+  +doctorId: UUID
+  +weekday: Int
+  +startTime: String
+  +endTime: String
+}
+
+class ScheduleException {
+  +id: UUID
+  +doctorId: UUID
+  +date: Date
+  +kind: ExceptionKind
+  +approvalStatus: String
+  +requestedByUserId: UUID?
+}
+
+class ClinicService {
+  +id: UUID
+  +clinicId: UUID
+  +name: String
+  +durationMinutes: Int
+  +bufferMinutes: Int
+}
+
+class Appointment {
+  +id: UUID
+  +clinicId: UUID
+  +doctorId: UUID
+  +patientId: UUID
+  +serviceId: UUID?
+  +visitDate: Date
+  +slotStart: DateTime
+  +slotEnd: DateTime
+  +tokenNo: Int
+  +refCode: String
+  +qrToken: String?
+  +status: AppointmentStatus
+  +queuePriority: Int
+  +isLateArrival: Boolean
+  +idempotencyKey: String?
+}
+
+class DoctorDay {
+  +doctorId: UUID
+  +visitDate: Date
+  +nowServingToken: Int
+  +nextTokenNo: Int
+  +eventSeq: BigInt
+  +queueStatus: QueueStatus
+  +fairnessPolicy: String
+  +gracePeriodMinutes: Int
+  +roomLabel: String?
+}
+
+class ShiftHandover {
+  +id: UUID
+  +clinicId: UUID
+  +authorUserId: UUID
+  +shiftLabel: String
+  +summary: String
+  +pendingCountSnapshot: Int
+}
+
+class AuthService <<service>> {
+  +requestPatientOtp(phone)
+  +verifyPatientOtp(input, meta)
+  +loginStaff(input, meta)
+  +refreshAuthSession(token, meta)
+  +deleteMyPatientData(patientId)
+}
+
+class BookingService <<service>> {
+  +holdSlot(patientId, input)
+  +bookAppointment(patientId, key, input)
+  +rescheduleAppointment(...)
+  +cancelAppointment(...)
+}
+
+class QueueService <<service>> {
+  +checkInByQrOrRef(clinicId, actorId, code)
+  +callNextPatient(clinicId, actorId, docId)
+  +completeAppointment(...)
+  +addWalkInPatient(...)
+  +createShiftHandover(...)
+}
+
+class QrTokenService <<utility>> {
+  +generateAppointmentRefCode(id): String
+  +signQrPassToken(id, ref, exp): String
+  +verifyQrPassToken(token, now): VerifyQrResult
+}
+
+class FairnessEngine <<utility>> {
+  +isArrivalPastGracePeriod(...)
+  +selectNextPatient(candidates, policy)
+}
+
+Clinic "1" *-- "0..*" User : employs
+Clinic "1" *-- "0..*" Doctor : hosts
+Clinic "1" *-- "0..*" ClinicService : defines
+Clinic "1" *-- "0..*" ShiftHandover : logs
+User "1" -- "0..1" Doctor : doctorProfile
+User "1" -- "0..*" Appointment : books
+Doctor "1" *-- "0..*" DoctorSchedule : weekly
+Doctor "1" *-- "0..*" ScheduleException : exceptions
+Doctor "1" *-- "0..*" DoctorDay : dailyState
+Doctor "1" -- "0..*" Appointment : serves
+ClinicService "0..1" -- "0..*" Appointment : categorizedBy
+
+BookingService ..> Appointment : creates
+BookingService ..> QrTokenService : signs v2 pass
+QueueService ..> FairnessEngine : orders candidates
+QueueService ..> DoctorDay : updates token & seq
+AuthService ..> User : manages session
+
+@enduml

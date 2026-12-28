@@ -1,0 +1,117 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Surfaces & Neutrals */
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-muted: #f1f5f9;
+
+  /* Typography (WCAG AA/AAA on white & canvas) */
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-tertiary: #64748b;
+
+  /* Medical Teal Brand */
+  --brand-primary: #0f766e;
+  --brand-primary-hover: #115e59;
+  --brand-soft: #ccfbf1;
+  --brand-border: #99f6e4;
+
+  /* Borders */
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  /* Status Semantics (Always paired with icon + text label) */
+  --status-booked-bg: #eff6ff;
+  --status-booked-fg: #1d4ed8;
+  --status-booked-border: #bfdbfe;
+
+  --status-checked-in-bg: #fffbeb;
+  --status-checked-in-fg: #b45309;
+  --status-checked-in-border: #fde68a;
+
+  --status-in-consultation-bg: #f5f3ff;
+  --status-in-consultation-fg: #6d28d9;
+  --status-in-consultation-border: #ddd6fe;
+
+  --status-completed-bg: #f0fdf4;
+  --status-completed-fg: #15803d;
+  --status-completed-border: #bbf7d0;
+
+  --status-cancelled-bg: #f3f4f6;
+  --status-cancelled-fg: #4b5563;
+  --status-cancelled-border: #d1d5db;
+
+  --status-no-show-bg: #fef2f2;
+  --status-no-show-fg: #b91c1c;
+  --status-no-show-border: #fecaca;
+}
+
+@layer base {
+  html {
+    font-family:
+      'Inter',
+      system-ui,
+      -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI',
+      sans-serif;
+    font-size: 16px;
+    color: var(--text-primary);
+    background-color: var(--bg-canvas);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.bg-clinic-mesh {
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(at 15% 10%, rgba(204, 251, 241, 0.55) 0px, transparent 50%),
+    radial-gradient(at 85% 90%, rgba(224, 242, 254, 0.5) 0px, transparent 55%);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes clinicq-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(15, 118, 110, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(15, 118, 110, 0);
+  }
+}
+
+.animate-turn-near {
+  animation: clinicq-pulse 2s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,60 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+
+title ClinicQ - Activity Diagram: Patient Check-In & Queue Processing
+
+|Receptionist Desk|
+start
+:Open QrCheckInDialog on QueueBoard;
+if (Input method?) then (Camera / QR PNG)
+  :Decode "v2.<id>.<ref>.<exp>.<sig>" via jsQR;
+else (Manual CQ-Ref)
+  :Lookup via GET /appointments/lookup;
+endif
+:Submit POST /queue/check-in-by-code;
+
+|Backend Queue Engine|
+if (Signed v2 Token valid, unexpired & same clinicId?) then (No)
+  :Reject (401 INVALID / 410 EXPIRED / 403 WRONG_CLINIC);
+  stop
+else (Yes)
+  if (canTransition(status, 'checked_in')?) then (No)
+    :Reject (409 ALREADY_CHECKED_IN / INVALID_STATE);
+    stop
+  else (Yes)
+    :Compute isArrivalPastGracePeriod();
+    :Compute predictedWaitMin/Max;
+    :Set status='checked_in', record queue_events & audit_logs;
+    :Emit Socket.io queue:updated + token:updated + board:updated;
+  endif
+endif
+
+|Doctor Workstation|
+:Inspect Waiting Queue (Chime plays on new check-in);
+while (Patients remaining in queue?) is (Yes)
+  if (Doctor needs break?) then (Yes)
+    :POST /queue/doctor/:id/pause (set delayNote + duration);
+    |Backend Queue Engine|
+    :Broadcast paused state & trigger delay_notice alerts;
+    |Doctor Workstation|
+    :Resume Queue (POST /queue/doctor/:id/resume);
+  endif
+  :Click "Call Next" (POST /queue/doctor/:id/call-next);
+  |Backend Queue Engine|
+  :selectNextPatient(candidates, fairnessPolicy)\n(queuePriority > scheduled_first/arrival_order/interleave);
+  :Set status='in_consultation', update nowServingToken;
+  :Emit live updates & trigger turn_near when <= 2 ahead;
+  |Doctor Workstation|
+  :Conduct outpatient visit (Non-EMR);
+  if (Patient present?) then (Yes)
+    :Click "Complete" (POST /queue/:id/complete);
+  else (Absent)
+    :Mark "No-Show" (POST /queue/:id/no-show);
+  endif
+endwhile (No)
+
+stop
+@enduml

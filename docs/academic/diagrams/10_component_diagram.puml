@@ -1,0 +1,74 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+
+title ClinicQ - UML Component Diagram (Monorepo Architecture)
+
+package "apps/web (React 19 + Vite PWA)" {
+  [Booking & Live Tracker\n(SlotGrid, QrPassCard, LiveToken)] as WebPatient
+  [Staff Queue Desk\n(QueueBoard, QrCheckInDialog, WalkInDialog)] as WebStaff
+  [Clinic & Platform Admin\n(Doctors, Schedules, Leaves, ClinicSettings, SystemAdminPage)] as WebAdmin
+  [Waiting Room TV Screen\n(WaitingRoomScreen + Web Speech)] as WebBoard
+  [API Fetch & Socket Client\n(lib/api.ts, lib/socket.ts)] as WebNet
+}
+
+package "packages/shared" {
+  [Zod Validation Schemas\n& Domain Constants] as SharedSchemas
+  [Fairness Engine & Phone\nNormalization Utilities] as SharedUtils
+}
+
+package "apps/api (Node.js + Express 5 + BullMQ)" {
+  [Auth, RBAC & Permission\nMiddleware] as ApiAuthMW
+  [Auth & DPDP Service\n(OTP, Sessions, Export/Scrub)] as AuthMod
+  [Clinics, Doctors, Schedules\n& Slots Modules] as SchedMod
+  [Appointments & Waitlist\nService + QrTokenService] as BookMod
+  [Queue, Walk-In, Room &\nShiftHandover Module] as QueueMod
+  [Analytics, Feedback &\nSystemHealth Module] as AdminMod
+  [Socket.io Gateway &\nRedis Pub/Sub Adapter] as SocketMod
+  [BullMQ Reminder, Recovery\n& Messaging Providers] as WorkerMod
+}
+
+database "PostgreSQL 16\n(Prisma ORM)" as Postgres
+database "Redis 7\n(Holds, Cache, Queues, PubSub)" as Redis
+cloud "Meta WhatsApp Cloud API\n& MSG91 SMS" as ExtMessaging
+
+WebPatient --> WebNet
+WebStaff --> WebNet
+WebAdmin --> WebNet
+WebBoard --> WebNet
+
+WebPatient ..> SharedSchemas
+WebStaff ..> SharedUtils
+WebAdmin ..> SharedSchemas
+
+WebNet --> ApiAuthMW : HTTPS REST / JSON
+WebNet --> SocketMod : WebSocket (WSS)
+
+ApiAuthMW --> AuthMod
+ApiAuthMW --> SchedMod
+ApiAuthMW --> BookMod
+ApiAuthMW --> QueueMod
+ApiAuthMW --> AdminMod
+
+BookMod ..> SharedUtils
+QueueMod ..> SharedUtils
+SchedMod --> QueueMod : broadcastDoctorDayUpdate()
+QueueMod --> SocketMod : emit queue/token/board events
+BookMod --> WorkerMod : transactional notification_outbox
+
+AuthMod --> Postgres
+SchedMod --> Postgres
+BookMod --> Postgres
+QueueMod --> Postgres
+AdminMod --> Postgres
+
+AuthMod --> Redis
+BookMod --> Redis
+SocketMod --> Redis
+WorkerMod --> Redis
+WorkerMod --> Postgres
+WorkerMod --> ExtMessaging : HTTPS
+
+@enduml

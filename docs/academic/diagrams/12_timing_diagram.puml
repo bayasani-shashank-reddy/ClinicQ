@@ -1,0 +1,48 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+
+title ClinicQ - UML Timing Diagram: Appointment & Queue Lifecycle Over Time
+
+concise "Appointment Status" as Appt
+concise "DoctorDay.queueStatus" as QueueState
+concise "DoctorDay.nowServingToken" as Token
+concise "NotificationOutbox" as Outbox
+
+@0
+Appt is {hidden}
+QueueState is open
+Token is "Token 4"
+Outbox is {hidden}
+
+@10
+Appt is booked : Patient books 10:00 (Token 5)
+Outbox is pending : Confirm + 24h/2h
+
+@22
+Outbox is sent : WhatsApp sent
+
+@60
+Appt is checked_in : QR Scan (within 15m grace)
+
+@65
+QueueState is paused : 10m break (delayNote)
+Outbox is sent : delay_notice
+
+@75
+QueueState is open : Resumed
+Appt is in_consultation : Call Next (fairness)
+Token is "Token 5"
+
+@88
+Appt is completed : consultEndedAt set
+Outbox is {hidden}
+
+@100
+Appt is completed
+
+highlight 60 to 75 #EEEEEE : Wait & Grace / Pause Window
+
+@enduml

@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+coverage/
+.env
+.env.local
+.env.*.local
+*.log
+*.tsbuildinfo
+.vite/
+playwright-report/
+test-results/
+tests/e2e/.e2e-api.log
+tests/e2e/.screenshots/
+tests/e2e/.lighthouse-mobile.json
+.DS_Store
+Thumbs.db

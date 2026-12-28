@@ -1,0 +1,118 @@
+name: CI/CD
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: clinicq
+          POSTGRES_PASSWORD: clinicq_dev_password
+          POSTGRES_DB: clinicq
+          TZ: UTC
+          PGTZ: UTC
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U clinicq -d clinicq"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      NODE_ENV: test
+      PORT: 4000
+      DATABASE_URL: postgresql://clinicq:clinicq_dev_password@localhost:5432/clinicq?schema=public
+      REDIS_URL: redis://localhost:6379
+      JWT_ACCESS_SECRET: ci_access_secret_at_least_32_characters_long
+      JWT_REFRESH_SECRET: ci_refresh_secret_at_least_32_characters_long
+      JWT_ACCESS_TTL: 15m
+      JWT_REFRESH_TTL_DAYS: 7
+      COOKIE_CROSS_SITE: 'false'
+      CORS_ORIGIN: http://localhost:5173
+      MESSAGING_PROVIDER: mock
+      CUTOFF_MINUTES: 60
+      OTP_TTL_SECONDS: 300
+      OTP_MAX_ATTEMPTS: 3
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.23.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared package and generate Prisma client
+        run: |
+          pnpm --filter @clinicq/shared build
+          pnpm --filter @clinicq/api exec prisma generate
+
+      - name: Format, lint, and typecheck
+        run: |
+          pnpm format:check
+          pnpm lint
+          pnpm typecheck
+
+      - name: Migrate, run tests, and build API + Web
+        run: |
+          pnpm --filter @clinicq/api exec prisma migrate deploy
+          pnpm --filter @clinicq/api test
+          pnpm --filter @clinicq/api build
+          pnpm --filter @clinicq/web test
+          pnpm --filter @clinicq/web build
+
+      - name: Build single API/Worker Docker image
+        run: docker build -t clinicq-backend:${{ github.sha }} .
+
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run production database migrations (release step)
+        if: env.DATABASE_URL != ''
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+        run: |
+          npm i -g pnpm@12.23.0
+          pnpm install --frozen-lockfile --filter @clinicq/api
+          pnpm --filter @clinicq/api exec prisma migrate deploy
+
+      - name: Trigger API, Worker & Web deploy hooks
+        env:
+          RENDER_API_DEPLOY_HOOK: ${{ secrets.RENDER_API_DEPLOY_HOOK }}
+          RENDER_WORKER_DEPLOY_HOOK: ${{ secrets.RENDER_WORKER_DEPLOY_HOOK }}
+          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          if [ -n "$RENDER_API_DEPLOY_HOOK" ]; then curl -fsSL -X POST "$RENDER_API_DEPLOY_HOOK"; fi
+          if [ -n "$RENDER_WORKER_DEPLOY_HOOK" ]; then curl -fsSL -X POST "$RENDER_WORKER_DEPLOY_HOOK"; fi
+          if [ -n "$VERCEL_DEPLOY_HOOK" ]; then curl -fsSL -X POST "$VERCEL_DEPLOY_HOOK"; fi

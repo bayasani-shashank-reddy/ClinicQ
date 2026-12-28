@@ -1,0 +1,53 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+
+title ClinicQ - Sequence Diagram: Concurrent-Safe Appointment Booking
+
+actor Patient
+participant "SlotPickerPage /\nConfirmSheet (React)" as UI
+participant "AppointmentsService\n(appointments/service.ts)" as Service
+database "Redis 7" as Redis
+database "PostgreSQL 16\n(Serializable TX)" as DB
+participant "Outbox & BullMQ\n(WhatsApp/SMS)" as Outbox
+participant "Socket.io\nServer" as Socket
+
+Patient -> UI : Select Doctor, Date & Slot
+UI -> Service : POST /slots/hold { doctorId, slotStart }
+Service -> DB : Verify doctor schedule & no active booking/offer
+Service -> Redis : SET hold:{doctorId}:{slotStart} patientId EX 120 NX
+alt Held by other patient
+  Redis --> UI : 409 SLOT_HELD
+else Acquired (or Redis degraded)
+  Redis --> UI : 200 { held: true, expiresInSeconds: 120 }
+end
+
+Patient -> UI : Confirm Booking (with optional ClinicService)
+UI -> Service : POST /appointments\nHeaders: { Authorization, Idempotency-Key: uuid }
+Service -> DB : Check existing (patientId, idempotencyKey)
+alt Duplicate Idempotency-Key replay
+  DB --> UI : 200 Existing Appointment (idempotentReplay: true)
+else New booking
+  Service -> DB : BEGIN SERIALIZABLE TX (withSerializableRetry)
+  DB -> DB : Validate User, active Doctor, optional ClinicService
+  DB -> DB : buildDoctorDaySchedule() & validate slot in future
+  DB -> DB : Check no active Appointment & no competing Waitlist offer
+  alt Already taken
+    DB --> UI : 409 SLOT_TAKEN (ROLLBACK)
+  else Available
+    DB -> DB : allocateNextToken() -> ON CONFLICT(doctor_id, visit_date) DO UPDATE
+    DB -> DB : generateAppointmentRefCode() -> CQ-XXXXXX
+    DB -> DB : INSERT Appointment (partial index one_booking_per_slot)
+    DB -> DB : recordQueueEvent('APPOINTMENT_BOOKED', eventSeq++)
+    DB -> DB : createOutboxNotificationsTx() -> notifications + notification_outbox
+    DB --> Service : COMMIT
+    Service -> Redis : DEL hold:{doctorId}:{slotStart}
+    Service -> Outbox : dispatchOutboxItems() (confirmation, 24h, 2h reminders)
+    Service -> Socket : broadcastDoctorDayUpdate() -> queue:updated & board:updated
+    Service --> UI : 201 Created { appointment, tokenNo, refCode }
+  end
+end
+
+@enduml

@@ -1,0 +1,55 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Arial
+
+title ClinicQ - Activity Diagram: Appointment Booking Workflow
+
+|Patient Portal (React PWA)|
+start
+:Browse clinics (GET /clinics);
+:Select Clinic, Doctor & Consultation Service;
+:Select Visit Date in DateStrip;
+
+|Slots & Booking API|
+:Compute active schedule\n(approved exceptions + weekly ranges);
+:Annotate available slots\n(recommended: true / reason);
+
+|Patient Portal (React PWA)|
+:Inspect SlotGrid ("Best" & open times);
+if (Available slot chosen?) then (Yes)
+  :POST /slots/hold (120s Redis soft hold);
+  :Review ConfirmSheet & click Confirm Booking\n(with UUID Idempotency-Key);
+  |Slots & Booking API|
+  if (Idempotency-Key already exists?) then (Yes)
+    :Return existing Appointment (200 replay);
+  else (No)
+    |PostgreSQL (Serializable TX)|
+    :Validate Doctor, Service & Slot Availability;
+    if (Slot free & no active Waitlist offer?) then (Yes)
+      :allocateNextToken() via doctor_days row lock;
+      :Generate refCode (CQ-...) & insert Appointment;
+      :Record queue_events & notification_outbox rows;
+      |Slots & Booking API|
+      :Release Redis hold key;
+      :Enqueue confirmation + 24h/2h reminders;
+      :Broadcast queue:updated & board:updated;
+      |Patient Portal (React PWA)|
+      :Fetch GET /appointments/:id/pass\n(v2 HMAC-SHA256 QR token);
+      :Render QrPassCard (View / Download PNG / Print);
+    else (No - 409 SLOT_TAKEN)
+      |Patient Portal (React PWA)|
+      :Show conflict banner & refresh SlotGrid;
+    endif
+  endif
+else (No - Join Waitlist)
+  :Click "Join Waitlist" (POST /waitlist);
+  |Slots & Booking API|
+  :Insert appointment_waitlist (status='waiting');
+  |Patient Portal (React PWA)|
+  :Await FIFO cancellation offer (15m confirm window);
+endif
+
+stop
+@enduml
