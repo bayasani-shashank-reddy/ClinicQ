@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/toast';
 import { useAuth } from '@/features/auth/useAuth';
+import { VoiceAssistantPanel } from '@/features/voice/VoiceAssistantPanel';
 import { cn } from '@/lib/cn';
 
 export function PatientLayout({ children }: { children: React.ReactNode }) {
@@ -83,6 +84,8 @@ export function PatientLayout({ children }: { children: React.ReactNode }) {
       </header>
 
       <main className="mx-auto w-full max-w-2xl flex-1 px-4 pb-28 pt-5">{children}</main>
+
+      <VoiceAssistantPanel />
 
       <nav
         aria-label={t('nav.patientNavigation')}
