@@ -1,8 +1,11 @@
 import crypto from 'node:crypto';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../src/config/db.js';
+import { ensureMongoIndexes } from '../src/config/mongoIndexes.js';
 import { formatVisitDateInTimezone, toDbDate } from '../src/utils/timezone.js';
 
 async function runExplainBenchmark(): Promise<void> {
+  await ensureMongoIndexes(prisma);
   const doctor = await prisma.doctor.findFirst({
     include: { clinic: true },
   });
@@ -14,7 +17,7 @@ async function runExplainBenchmark(): Promise<void> {
   const todayStr = formatVisitDateInTimezone(new Date(), doctor.clinic.timezone);
   const todayDate = toDbDate(todayStr);
 
-  // Insert 10,000 synthetic appointments across 100 days to observe planner index selection cleanly
+  // Insert 10,000 synthetic cancelled appointments across 100 days to observe planner index selection
   const rows = Array.from({ length: 10_000 }, (_, i) => {
     const dayOffset = (i % 100) - 50;
     const d = new Date(todayDate.getTime() + dayOffset * 86_400_000);
@@ -34,41 +37,27 @@ async function runExplainBenchmark(): Promise<void> {
   });
 
   await prisma.appointment.createMany({ data: rows });
-  await prisma.$executeRawUnsafe('ANALYZE appointments;');
-
-  const query = `
-    SELECT id, token_no, status, slot_start
-    FROM appointments
-    WHERE doctor_id = '${doctor.id}'::uuid
-      AND visit_date = '${todayStr}'::date
-      AND status IN ('booked', 'checked_in', 'in_consultation')
-    ORDER BY token_no ASC
-  `;
 
   try {
-    await prisma.$executeRawUnsafe('DROP INDEX IF EXISTS appointments_doctor_visit_status_idx;');
-    await prisma.$executeRawUnsafe('ANALYZE appointments;');
-    const beforePlan = await prisma.$queryRawUnsafe<Array<{ 'QUERY PLAN': string }>>(
-      `EXPLAIN (ANALYZE, BUFFERS) ${query}`,
-    );
+    const explainRes = await prisma.$runCommandRaw({
+      explain: {
+        find: 'appointments',
+        filter: {
+          doctor_id: doctor.id,
+          visit_date: { $date: todayDate.toISOString() },
+          status: { $in: ['booked', 'checked_in', 'in_consultation'] },
+        },
+        sort: { token_no: 1 },
+      },
+      verbosity: 'executionStats',
+    } as Prisma.InputJsonObject);
 
-    await prisma.$executeRawUnsafe(
-      'CREATE INDEX appointments_doctor_visit_status_idx ON appointments (doctor_id, visit_date, status, token_no);',
-    );
-    await prisma.$executeRawUnsafe('ANALYZE appointments;');
-    const afterPlan = await prisma.$queryRawUnsafe<Array<{ 'QUERY PLAN': string }>>(
-      `EXPLAIN (ANALYZE, BUFFERS) ${query}`,
-    );
-
-    console.info('=== EXPLAIN ANALYZE BEFORE INDEX ===');
-    for (const row of beforePlan) console.info(row['QUERY PLAN']);
-    console.info('=== EXPLAIN ANALYZE AFTER INDEX ===');
-    for (const row of afterPlan) console.info(row['QUERY PLAN']);
+    console.info('=== MONGODB EXPLAIN EXECUTION STATS ===');
+    console.info(JSON.stringify(explainRes, null, 2));
   } finally {
     await prisma.appointment.deleteMany({
       where: { idempotencyKey: { startsWith: 'bench-' } },
     });
-    await prisma.$executeRawUnsafe('ANALYZE appointments;');
   }
 }
 

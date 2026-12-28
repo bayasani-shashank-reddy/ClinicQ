@@ -151,7 +151,10 @@ export async function updateDoctorForClinic(
 
     if (input.isActive === false) {
       await tx.userSession.updateMany({
-        where: { userId: existing.userId, revokedAt: null },
+        where: {
+          userId: existing.userId,
+          OR: [{ revokedAt: null }, { revokedAt: { isSet: false } }],
+        },
         data: { revokedAt: new Date() },
       });
     }
@@ -204,7 +207,10 @@ export async function deleteDoctorForClinic(
     });
 
     await tx.userSession.updateMany({
-      where: { userId: existing.userId, revokedAt: null },
+      where: {
+        userId: existing.userId,
+        OR: [{ revokedAt: null }, { revokedAt: { isSet: false } }],
+      },
       data: { revokedAt: new Date() },
     });
 

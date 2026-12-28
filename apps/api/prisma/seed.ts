@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcrypt';
 import dotenv from 'dotenv';
 import { PrismaClient } from '@prisma/client';
+import { ensureMongoIndexes, verifyMongoIndexes } from '../src/config/mongoIndexes.js';
 import { formatVisitDateInTimezone, toDbDate, zonedWallTimeToUtc } from '../src/utils/timezone.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -12,12 +13,49 @@ dotenv.config();
 
 const prisma = new PrismaClient();
 
+async function upsertUserByEmail(
+  email: string,
+  createData: Parameters<typeof prisma.user.create>[0]['data'],
+  updateData: Parameters<typeof prisma.user.update>[0]['data'],
+) {
+  const existing = await prisma.user.findFirst({ where: { email } });
+  if (existing) {
+    return prisma.user.update({ where: { id: existing.id }, data: updateData });
+  }
+  return prisma.user.create({ data: createData });
+}
+
+async function resetAllCollections(): Promise<void> {
+  await prisma.patientFeedback.deleteMany();
+  await prisma.queueEvent.deleteMany();
+  await prisma.notification.deleteMany();
+  await prisma.notificationOutbox.deleteMany();
+  await prisma.webhookEvent.deleteMany();
+  await prisma.notificationTemplate.deleteMany();
+  await prisma.appointmentWaitlist.deleteMany();
+  await prisma.appointment.deleteMany();
+  await prisma.doctorDay.deleteMany();
+  await prisma.scheduleException.deleteMany();
+  await prisma.doctorSchedule.deleteMany();
+  await prisma.clinicService.deleteMany();
+  await prisma.doctor.deleteMany();
+  await prisma.userSession.deleteMany();
+  await prisma.otpChallenge.deleteMany();
+  await prisma.auditLog.deleteMany();
+  await prisma.auditHead.deleteMany();
+  await prisma.shiftHandover.deleteMany();
+  await prisma.systemHealthEvent.deleteMany();
+  await prisma.user.deleteMany();
+  await prisma.clinic.deleteMany();
+}
+
 async function main(): Promise<void> {
   if (process.env.SEED_RESET === '1') {
-    await prisma.$executeRawUnsafe(
-      'TRUNCATE TABLE shift_handovers, system_health_events, appointments, appointment_waitlist, doctor_days, schedule_exceptions, doctor_schedules, clinic_services, doctors, users, clinics, audit_logs, notifications, notification_outbox, webhook_events, patient_feedback, queue_events, user_sessions, otp_challenges RESTART IDENTITY CASCADE',
-    );
+    await resetAllCollections();
   }
+  await ensureMongoIndexes(prisma);
+  await verifyMongoIndexes(prisma);
+
   const tz = 'Asia/Kolkata';
   const rawSeedPassword = process.env.SEED_STAFF_PASSWORD?.trim();
   if (!rawSeedPassword && process.env.NODE_ENV === 'production') {
@@ -25,15 +63,9 @@ async function main(): Promise<void> {
   }
   const passwordHash = await bcrypt.hash(rawSeedPassword || 'ClinicQ@123', 10);
 
-  await prisma.user.upsert({
-    where: { email: 'sysadmin@clinicq.in' },
-    update: {
-      clinicId: null,
-      passwordHash,
-      role: 'system_admin',
-      name: 'Platform Operations Lead',
-    },
-    create: {
+  await upsertUserByEmail(
+    'sysadmin@clinicq.in',
+    {
       role: 'system_admin',
       name: 'Platform Operations Lead',
       phone: '+919000000000',
@@ -42,7 +74,13 @@ async function main(): Promise<void> {
       clinicId: null,
       consentAcceptedAt: new Date(),
     },
-  });
+    {
+      clinicId: null,
+      passwordHash,
+      role: 'system_admin',
+      name: 'Platform Operations Lead',
+    },
+  );
 
   const clinic = await prisma.clinic.upsert({
     where: { slug: 'deccan-care-banjara-hills' },
@@ -61,10 +99,9 @@ async function main(): Promise<void> {
     },
   });
 
-  await prisma.user.upsert({
-    where: { email: 'admin@deccancare.in' },
-    update: { clinicId: clinic.id, passwordHash, role: 'admin', name: 'Srinivas Rao' },
-    create: {
+  await upsertUserByEmail(
+    'admin@deccancare.in',
+    {
       role: 'admin',
       name: 'Srinivas Rao',
       phone: '+919000000001',
@@ -73,12 +110,12 @@ async function main(): Promise<void> {
       clinicId: clinic.id,
       consentAcceptedAt: new Date(),
     },
-  });
+    { clinicId: clinic.id, passwordHash, role: 'admin', name: 'Srinivas Rao' },
+  );
 
-  await prisma.user.upsert({
-    where: { email: 'reception@deccancare.in' },
-    update: { clinicId: clinic.id, passwordHash, role: 'receptionist', name: 'Lakshmi Devi' },
-    create: {
+  await upsertUserByEmail(
+    'reception@deccancare.in',
+    {
       role: 'receptionist',
       name: 'Lakshmi Devi',
       phone: '+919000000002',
@@ -87,7 +124,8 @@ async function main(): Promise<void> {
       clinicId: clinic.id,
       consentAcceptedAt: new Date(),
     },
-  });
+    { clinicId: clinic.id, passwordHash, role: 'receptionist', name: 'Lakshmi Devi' },
+  );
 
   const doctorConfigs = [
     {
@@ -134,10 +172,9 @@ async function main(): Promise<void> {
   const doctors: Array<{ id: string; slotMinutes: number; avgConsultMinutes: number }> = [];
 
   for (const cfg of doctorConfigs) {
-    const docUser = await prisma.user.upsert({
-      where: { email: cfg.email },
-      update: { clinicId: clinic.id, passwordHash, role: 'doctor', name: cfg.name },
-      create: {
+    const docUser = await upsertUserByEmail(
+      cfg.email,
+      {
         role: 'doctor',
         name: cfg.name,
         phone: cfg.phone,
@@ -146,7 +183,8 @@ async function main(): Promise<void> {
         clinicId: clinic.id,
         consentAcceptedAt: new Date(),
       },
-    });
+      { clinicId: clinic.id, passwordHash, role: 'doctor', name: cfg.name },
+    );
 
     const doc = await prisma.doctor.upsert({
       where: { userId: docUser.id },
@@ -215,8 +253,6 @@ async function main(): Promise<void> {
     patients.push({ id: p.id });
   }
 
-  // Seed synthetic historical completed consultations (last 20 per doctor) only if none exist yet,
-  // so V1 wait-time estimates start from realistic clinic durations until real data accumulates.
   const existingCount = await prisma.appointment.count({ where: { clinicId: clinic.id } });
   if (existingCount === 0) {
     const now = new Date();
@@ -259,7 +295,6 @@ async function main(): Promise<void> {
       }
     }
 
-    // Seed sample today's appointments in mixed states for Dr. Kavitha Reddy
     const primaryDoctor = doctors[0]!;
     const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
     const tomorrowStr = formatVisitDateInTimezone(tomorrow, tz);
@@ -308,7 +343,6 @@ async function main(): Promise<void> {
       });
     }
 
-    // Also add 1 future appointment tomorrow for patient 0
     const tomorrowSlot = zonedWallTimeToUtc(tomorrowStr, '10:00', tz);
     await prisma.appointment.create({
       data: {

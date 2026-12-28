@@ -222,11 +222,11 @@ describe('Queue engine, walk-ins, role rules, clinic isolation & hardening endpo
     // Hardening endpoints: /health, /ready, /openapi.json, /docs
     await request(app).get('/health').expect(200);
     const readyOk = await request(app).get('/ready').expect(200);
-    expect(readyOk.body).toEqual({ status: 'ready', postgres: 'ok', redis: 'ok' });
+    expect(readyOk.body).toEqual({ status: 'ready', mongodb: 'ok', redis: 'ok' });
 
     const pingSpy = vi.spyOn(redis, 'ping').mockRejectedValueOnce(new Error('Redis timeout'));
     const readyDegraded = await request(app).get('/ready').expect(200);
-    expect(readyDegraded.body).toEqual({ status: 'ready', postgres: 'ok', redis: 'degraded' });
+    expect(readyDegraded.body).toEqual({ status: 'ready', mongodb: 'ok', redis: 'degraded' });
     pingSpy.mockRestore();
 
     const specRes = await request(app).get('/openapi.json').expect(200);

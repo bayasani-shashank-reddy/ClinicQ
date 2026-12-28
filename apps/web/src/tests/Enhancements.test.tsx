@@ -205,7 +205,7 @@ describe('ClinicQ Phase 2/3 UI Components', () => {
       if (path === '/admin/system-health') {
         return Promise.resolve({
           timestamp: '2027-01-15T05:00:00.000Z',
-          postgres: { status: 'ok', latencyMs: 4 },
+          mongodb: { status: 'ok', latencyMs: 4 },
           redis: { status: 'ok' },
           outbox: { pendingCount: 0, dlqCount: 0 },
           sessions: { activeStaffSessions: 2 },

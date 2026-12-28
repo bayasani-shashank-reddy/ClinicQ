@@ -176,7 +176,10 @@ export async function bookAppointment(
     throw err;
   }
 
-  const { appointment: result, outboxItems } = outcome;
+  const { appointment: result, outboxItems, idempotentReplay } = outcome;
+  if (idempotentReplay) {
+    return { appointment: result, idempotentReplay: true };
+  }
 
   if (isRedisAvailable()) {
     const key = holdKey(input.doctorId, result.slotStart);
@@ -245,6 +248,17 @@ async function runBookingTx(
       );
       if (!matched || matched.slotStart.getTime() <= Date.now()) {
         throw new AppError(400, 'INVALID_SLOT', 'Selected slot is unavailable or in the past');
+      }
+
+      const existingByKey = await tx.appointment.findFirst({
+        where: { patientId, idempotencyKey },
+        include: {
+          doctor: { include: { user: { select: { name: true } } } },
+          clinic: { select: { id: true, name: true, timezone: true, slug: true } },
+        },
+      });
+      if (existingByKey) {
+        return { appointment: existingByKey, outboxItems: [], idempotentReplay: true as const };
       }
 
       const [alreadyBooked, activeOffer] = await Promise.all([
@@ -327,7 +341,7 @@ async function runBookingTx(
         deletedAt: patient.deletedAt,
       });
 
-      return { appointment, outboxItems };
+      return { appointment, outboxItems, idempotentReplay: false as const };
     },
     { maxWait: 10000, timeout: 15000 },
   );
@@ -395,7 +409,10 @@ export async function getAppointmentPass(actor: AuthUser, appointmentId: string)
   const refCode = appt.refCode ?? generateAppointmentRefCode(appt.id);
   if (!appt.refCode) {
     await prisma.appointment.updateMany({
-      where: { id: appt.id, refCode: null },
+      where: {
+        id: appt.id,
+        OR: [{ refCode: null }, { refCode: { isSet: false } }],
+      },
       data: { refCode },
     });
   }

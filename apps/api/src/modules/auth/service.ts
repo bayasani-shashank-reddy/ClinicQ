@@ -17,6 +17,7 @@ import { enqueueOtpMessage, removeScheduledReminders } from '../../jobs/queues.j
 import { resolveStaffPermissions } from '../../middleware/requirePermission.js';
 import { AppError } from '../../utils/AppError.js';
 import { recordAuditLog } from '../../utils/audit.js';
+import { withSerializableRetry } from '../../utils/dbRetry.js';
 
 interface OtpRecord {
   hash: string;
@@ -107,6 +108,7 @@ async function issueSession(
       jti,
       userAgent: meta?.userAgent?.slice(0, 200) ?? null,
       ipAddress: meta?.ipAddress?.slice(0, 64) ?? null,
+      revokedAt: null,
       expiresAt,
     },
   });
@@ -508,7 +510,7 @@ export async function loginStaff(
   input: StaffLoginInput,
   meta?: SessionMeta,
 ): Promise<AuthTokenBundle> {
-  const user = await prisma.user.findUnique({
+  const user = await prisma.user.findFirst({
     where: { email: input.email },
     include: {
       doctorProfile: {
@@ -584,7 +586,10 @@ export async function refreshAuthSession(
   }
 
   const claimedSession = await prisma.userSession.updateMany({
-    where: { id: dbSession.id, revokedAt: null },
+    where: {
+      id: dbSession.id,
+      OR: [{ revokedAt: null }, { revokedAt: { isSet: false } }],
+    },
     data: { revokedAt: new Date(), lastUsedAt: new Date() },
   });
   if (claimedSession.count !== 1) {
@@ -625,7 +630,10 @@ export async function logoutSession(refreshToken: string | undefined): Promise<v
     if (decoded.sub && decoded.jti) {
       await prisma.userSession
         .updateMany({
-          where: { jti: decoded.jti, revokedAt: null },
+          where: {
+            jti: decoded.jti,
+            OR: [{ revokedAt: null }, { revokedAt: { isSet: false } }],
+          },
           data: { revokedAt: new Date() },
         })
         .catch(() => undefined);
@@ -828,7 +836,7 @@ export async function deleteMyPatientData(
 ): Promise<{ cancelledBookings: number }> {
   const now = new Date();
 
-  const cancelledIds = await prisma.$transaction(async (tx) => {
+  const cancelledIds = await withSerializableRetry(() => prisma.$transaction(async (tx) => {
     const user = await tx.user.findUnique({ where: { id: patientId } });
     if (!user || user.deletedAt) {
       throw new AppError(404, 'USER_NOT_FOUND', 'User not found');
@@ -872,11 +880,11 @@ export async function deleteMyPatientData(
 
     // Scrub dependent free-text / notification payload PII across historical rows while keeping anonymous aggregates
     await tx.appointment.updateMany({
-      where: { patientId, adminNote: { not: null } },
+      where: { patientId },
       data: { adminNote: null },
     });
     await tx.patientFeedback.updateMany({
-      where: { patientId, comment: { not: null } },
+      where: { patientId },
       data: { comment: null },
     });
     await tx.notificationOutbox.updateMany({
@@ -885,7 +893,10 @@ export async function deleteMyPatientData(
     });
 
     await tx.userSession.updateMany({
-      where: { userId: patientId, revokedAt: null },
+      where: {
+        userId: patientId,
+        OR: [{ revokedAt: null }, { revokedAt: { isSet: false } }],
+      },
       data: { revokedAt: now },
     });
 
@@ -901,7 +912,7 @@ export async function deleteMyPatientData(
     });
 
     return ids;
-  });
+  }));
 
   await Promise.all(cancelledIds.map((id) => removeScheduledReminders(id)));
 

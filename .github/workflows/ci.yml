@@ -4,29 +4,13 @@ on:
   push:
     branches: ['**']
   pull_request:
-    branches: [main]
+    branches: [main, mongodb]
 
 jobs:
   verify:
     runs-on: ubuntu-latest
 
     services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: clinicq
-          POSTGRES_PASSWORD: clinicq_dev_password
-          POSTGRES_DB: clinicq
-          TZ: UTC
-          PGTZ: UTC
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U clinicq -d clinicq"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=10
-
       redis:
         image: redis:7-alpine
         ports:
@@ -40,8 +24,8 @@ jobs:
     env:
       NODE_ENV: test
       PORT: 4000
-      DATABASE_URL: postgresql://clinicq:clinicq_dev_password@localhost:5432/clinicq?schema=public
-      REDIS_URL: redis://localhost:6379
+      DATABASE_URL: mongodb://127.0.0.1:27017/clinicq_test?replicaSet=rs0
+      REDIS_URL: redis://127.0.0.1:6379
       JWT_ACCESS_SECRET: ci_access_secret_at_least_32_characters_long
       JWT_REFRESH_SECRET: ci_refresh_secret_at_least_32_characters_long
       JWT_ACCESS_TTL: 15m
@@ -55,6 +39,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Start MongoDB 7 single-node replica set (rs0)
+        uses: supercharge/mongodb-github-action@1.11.0
+        with:
+          mongodb-version: '7.0'
+          mongodb-replica-set: rs0
 
       - uses: pnpm/action-setup@v4
         with:
@@ -79,15 +69,16 @@ jobs:
           pnpm lint
           pnpm typecheck
 
-      - name: Migrate, run tests, and build API + Web
+      - name: Push schema, ensure/verify MongoDB indexes, run tests, and build API + Web
         run: |
-          pnpm --filter @clinicq/api exec prisma migrate deploy
+          pnpm --filter @clinicq/api exec prisma db push
+          pnpm --filter @clinicq/api db:indexes
           pnpm --filter @clinicq/api test
           pnpm --filter @clinicq/api build
           pnpm --filter @clinicq/web test
           pnpm --filter @clinicq/web build
 
-      - name: Build single API/Worker Docker image
+      - name: Build single API/Web/Worker Docker image
         run: docker build -t clinicq-backend:${{ github.sha }} .
 
   deploy:
@@ -98,21 +89,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run production database migrations (release step)
+      - name: Push schema & verify MongoDB indexes (release step)
         if: env.DATABASE_URL != ''
         env:
           DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
         run: |
           npm i -g pnpm@12.23.0
           pnpm install --frozen-lockfile --filter @clinicq/api
-          pnpm --filter @clinicq/api exec prisma migrate deploy
+          pnpm --filter @clinicq/api exec prisma generate
+          pnpm --filter @clinicq/api exec prisma db push
+          pnpm --filter @clinicq/api db:indexes
 
-      - name: Trigger API, Worker & Web deploy hooks
+      - name: Trigger Render deploy hook
         env:
           RENDER_API_DEPLOY_HOOK: ${{ secrets.RENDER_API_DEPLOY_HOOK }}
-          RENDER_WORKER_DEPLOY_HOOK: ${{ secrets.RENDER_WORKER_DEPLOY_HOOK }}
-          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
         run: |
           if [ -n "$RENDER_API_DEPLOY_HOOK" ]; then curl -fsSL -X POST "$RENDER_API_DEPLOY_HOOK"; fi
-          if [ -n "$RENDER_WORKER_DEPLOY_HOOK" ]; then curl -fsSL -X POST "$RENDER_WORKER_DEPLOY_HOOK"; fi
-          if [ -n "$VERCEL_DEPLOY_HOOK" ]; then curl -fsSL -X POST "$VERCEL_DEPLOY_HOOK"; fi

@@ -11,7 +11,7 @@ participant "QrCheckInDialog\n(jsQR + React)" as UI
 participant "QueueRouter\n(check-in-by-code)" as Router
 participant "QrTokenService\n(appointments/qr.ts)" as QR
 participant "QueueService\n(queue/service.ts)" as Queue
-database "PostgreSQL 16" as DB
+database "MongoDB 7 (rs0)" as DB
 participant "Socket.io\nServer" as Socket
 
 alt Camera Scan or PNG Upload

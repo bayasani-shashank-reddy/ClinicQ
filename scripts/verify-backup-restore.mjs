@@ -3,73 +3,80 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-function runDockerPsql(dbName, sql) {
+function runMongosh(dbName, js) {
   return execSync(
-    `docker exec -i clinicq-postgres psql -U clinicq -d ${dbName} -t -A -c "${sql.replaceAll('"', '\\"')}"`,
+    `docker exec clinicq-mongo mongosh --quiet "mongodb://localhost:27017/${dbName}?replicaSet=rs0" --eval "${js.replaceAll('"', '\\"')}"`,
     { encoding: 'utf8' },
   ).trim();
 }
 
 async function main() {
-  const dumpPath = path.join(os.tmpdir(), `clinicq-backup-${Date.now()}.sql`);
+  const dumpDir = path.join(os.tmpdir(), `clinicq-mongo-backup-${Date.now()}`);
   const verifyDb = 'clinicq_restore_verify';
 
   try {
-    console.info('1. Creating pg_dump snapshot from clinicq-postgres container...');
-    const dumpSql = execSync('docker exec clinicq-postgres pg_dump -U clinicq clinicq', {
-      encoding: 'utf8',
-      maxBuffer: 50 * 1024 * 1024,
-    });
-    fs.writeFileSync(dumpPath, dumpSql, 'utf8');
+    console.info('1. Creating mongodump archive from clinicq-mongo container...');
+    fs.mkdirSync(dumpDir, { recursive: true });
+    execSync(
+      'docker exec clinicq-mongo mongodump --uri="mongodb://localhost:27017/clinicq?replicaSet=rs0" --archive=/tmp/clinicq.archive --gzip',
+      { stdio: ['ignore', 'ignore', 'pipe'] },
+    );
+    execSync(`docker cp clinicq-mongo:/tmp/clinicq.archive "${path.join(dumpDir, 'clinicq.archive')}"`);
 
-    console.info(`2. Recreating isolated verification database (${verifyDb})...`);
-    runDockerPsql('postgres', `DROP DATABASE IF EXISTS ${verifyDb};`);
-    runDockerPsql('postgres', `CREATE DATABASE ${verifyDb};`);
+    console.info(`2. Dropping isolated verification database (${verifyDb})...`);
+    runMongosh(verifyDb, 'db.dropDatabase();');
 
-    console.info('3. Restoring dump into verification database...');
-    execSync(`docker exec -i clinicq-postgres psql -U clinicq -d ${verifyDb}`, {
-      input: dumpSql,
-      stdio: ['pipe', 'ignore', 'pipe'],
-      maxBuffer: 50 * 1024 * 1024,
-    });
+    console.info('3. Restoring archive into verification database...');
+    execSync(
+      `docker exec clinicq-mongo mongorestore --uri="mongodb://localhost:27017/?replicaSet=rs0" --archive=/tmp/clinicq.archive --gzip --nsFrom="clinicq.*" --nsTo="${verifyDb}.*" --drop`,
+      { stdio: ['ignore', 'ignore', 'pipe'] },
+    );
 
-    console.info('4. Verifying row counts and unique indexes on restored database...');
-    const tables = ['clinics', 'users', 'doctors', 'appointments', 'doctor_days'];
-    for (const tbl of tables) {
-      const srcCount = runDockerPsql('clinicq', `SELECT COUNT(*) FROM ${tbl};`);
-      const dstCount = runDockerPsql(verifyDb, `SELECT COUNT(*) FROM ${tbl};`);
+    console.info('4. Verifying collection counts and unique/partial indexes...');
+    const collections = ['clinics', 'users', 'doctors', 'appointments', 'doctor_days'];
+    for (const col of collections) {
+      const srcCount = runMongosh('clinicq', `db.getCollection('${col}').countDocuments();`);
+      const dstCount = runMongosh(verifyDb, `db.getCollection('${col}').countDocuments();`);
       if (srcCount !== dstCount) {
-        throw new Error(`Row count mismatch on ${tbl}: source=${srcCount} restored=${dstCount}`);
+        throw new Error(`Document count mismatch on ${col}: source=${srcCount} restored=${dstCount}`);
       }
-      console.info(`   - ${tbl}: ${dstCount} rows verified`);
+      console.info(`   - ${col}: ${dstCount} docs verified`);
     }
 
-    const idxCount = runDockerPsql(
+    const idxNames = runMongosh(
       verifyDb,
-      "SELECT COUNT(*) FROM pg_indexes WHERE indexname IN ('one_booking_per_slot', 'one_token_per_doctor_day');",
+      "JSON.stringify(db.appointments.getIndexes().map((i) => i.name))",
     );
-    if (Number(idxCount) !== 2) {
-      throw new Error(`Missing critical concurrency indexes on restored DB (found ${idxCount}/2)`);
+    const parsedIdx = JSON.parse(idxNames);
+    for (const required of [
+      'one_booking_per_slot',
+      'one_booking_per_request',
+      'one_token_per_doctor_day',
+    ]) {
+      if (!parsedIdx.includes(required)) {
+        throw new Error(`Missing critical concurrency index on restored DB: ${required}`);
+      }
     }
     console.info(
-      '   - Critical unique indexes verified (one_booking_per_slot, one_token_per_doctor_day)',
+      '   - Critical unique/partial indexes verified (one_booking_per_slot, one_booking_per_request, one_token_per_doctor_day)',
     );
 
     console.info('5. Logging verification event into system_health_events...');
-    runDockerPsql(
+    runMongosh(
       'clinicq',
-      `INSERT INTO system_health_events (id, component, status, summary, created_at) VALUES (gen_random_uuid(), 'postgres-backup', 'ok', 'Verified pg_dump restore & unique index integrity', NOW());`,
+      "db.system_health_events.insertOne({ _id: crypto.randomUUID(), component: 'mongodb-backup', status: 'ok', summary: 'Verified mongodump restore & unique/partial index integrity', created_at: new Date() });",
     );
 
     console.info('BACKUP & RESTORE VERIFICATION PASSED');
   } finally {
     try {
-      runDockerPsql('postgres', `DROP DATABASE IF EXISTS ${verifyDb};`);
+      runMongosh(verifyDb, 'db.dropDatabase();');
+      execSync('docker exec clinicq-mongo rm -f /tmp/clinicq.archive', { stdio: 'ignore' });
     } catch {
       // ignore cleanup errors
     }
-    if (fs.existsSync(dumpPath)) {
-      fs.unlinkSync(dumpPath);
+    if (fs.existsSync(dumpDir)) {
+      fs.rmSync(dumpDir, { recursive: true, force: true });
     }
   }
 }

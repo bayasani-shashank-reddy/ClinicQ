@@ -4,6 +4,7 @@ import { normalizeIndianPhone } from '@clinicq/shared';
 import { prisma } from '../../config/db.js';
 import { env } from '../../config/env.js';
 import { AppError, isPrismaUniqueViolation } from '../../utils/AppError.js';
+import { RetryableTransactionError, withSerializableRetry } from '../../utils/dbRetry.js';
 
 function timingSafeHexEqual(providedHex: string, expectedHex: string): boolean {
   if (!/^[a-f0-9]+$/i.test(providedHex) || !/^[a-f0-9]+$/i.test(expectedHex)) {
@@ -84,6 +85,15 @@ async function claimWebhookEventTx(
   const payloadHash = crypto.createHash('sha256').update(rawStr).digest('hex');
   const eventKey = explicitKey && explicitKey.length > 0 ? explicitKey : payloadHash;
 
+  // Check first so MongoDB multi-document transactions are never aborted by an expected E11000
+  const existing = await tx.webhookEvent.findUnique({
+    where: { provider_eventKey: { provider, eventKey } },
+    select: { id: true },
+  });
+  if (existing) {
+    return false;
+  }
+
   try {
     await tx.webhookEvent.create({
       data: {
@@ -96,7 +106,7 @@ async function claimWebhookEventTx(
     return true;
   } catch (err) {
     if (isPrismaUniqueViolation(err)) {
-      return false;
+      throw new RetryableTransactionError('Concurrent webhook claim conflict', err);
     }
     throw err;
   }
@@ -127,7 +137,7 @@ export async function processWhatsAppWebhook(payload: WhatsAppWebhookBody) {
   let claimedAny = false;
   let totalItems = 0;
 
-  await prisma.$transaction(async (tx) => {
+  await withSerializableRetry(() => prisma.$transaction(async (tx) => {
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
         const value = change.value;
@@ -209,7 +219,7 @@ export async function processWhatsAppWebhook(payload: WhatsAppWebhookBody) {
     if (totalItems === 0) {
       claimedAny = await claimWebhookEventTx(tx, 'whatsapp', payload);
     }
-  });
+  }));
 
   if (!claimedAny) {
     return { updatedStatuses: 0, optedOutCount: 0, deduplicated: true };
@@ -242,7 +252,7 @@ export async function processSmsWebhook(payload: SmsWebhookBody) {
   const explicitKey =
     payload.requestId && payload.status ? `${payload.requestId}:${payload.status}` : undefined;
 
-  const claimed = await prisma.$transaction(async (tx) => {
+  const claimed = await withSerializableRetry(() => prisma.$transaction(async (tx) => {
     const ok = await claimWebhookEventTx(tx, 'sms', payload, explicitKey);
     if (!ok) return false;
 
@@ -280,7 +290,7 @@ export async function processSmsWebhook(payload: SmsWebhookBody) {
     }
 
     return true;
-  });
+  }));
 
   if (!claimed) {
     return { updatedStatuses: 0, optedOutCount: 0, deduplicated: true };

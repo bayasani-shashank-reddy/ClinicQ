@@ -11,7 +11,7 @@ participant "OtpLogin\n(React UI)" as UI
 participant "AuthRouter &\nRateLimiter" as Router
 participant "AuthService\n(auth/service.ts)" as Service
 database "Redis 7" as Redis
-database "PostgreSQL 16\n(Prisma)" as DB
+database "MongoDB 7 (rs0)\n(Prisma)" as DB
 participant "BullMQ & Provider\n(Meta WA / MSG91 / Mock)" as Provider
 
 == Step 1: Request 6-Digit OTP ==

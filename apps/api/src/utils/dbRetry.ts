@@ -1,25 +1,56 @@
 import { logger } from '../config/logger.js';
 
-function isRetryablePgCode(err: unknown): boolean {
+export class RetryableTransactionError extends Error {
+  public readonly retryable = true;
+  constructor(message: string, cause?: unknown) {
+    super(message, { cause });
+    this.name = 'RetryableTransactionError';
+  }
+}
+
+export function isRetryableDbError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
-  const code = (err as { code?: string; meta?: { code?: string } }).code;
-  const metaCode = (err as { meta?: { code?: string } }).meta?.code;
+  if ((err as { retryable?: boolean }).retryable === true) return true;
+
+  const maybeErr = err as {
+    code?: string | number;
+    message?: string;
+    meta?: { code?: string | number; message?: string; target?: unknown };
+  };
+  const code = maybeErr.code;
+  const metaCode = maybeErr.meta?.code;
+  const msg = `${maybeErr.message ?? ''} ${maybeErr.meta?.message ?? ''}`;
+
+  // Prisma write conflict / deadlock (MongoDB WriteConflict 112 / TransientTransactionError)
+  if (
+    code === 'P2034' ||
+    code === 112 ||
+    code === '112' ||
+    code === 251 ||
+    code === '251' ||
+    metaCode === 112 ||
+    metaCode === '112' ||
+    metaCode === 251 ||
+    metaCode === '251'
+  ) {
+    return true;
+  }
+
   return (
-    code === '40001' ||
-    code === '40P01' ||
-    metaCode === '40001' ||
-    metaCode === '40P01' ||
-    code === 'P2034'
+    msg.includes('WriteConflict') ||
+    msg.includes('TransientTransactionError') ||
+    msg.includes('UnknownTransactionCommitResult') ||
+    msg.includes('write conflict or a deadlock')
   );
 }
 
 /**
- * Executes a transaction operation with bounded retries on PostgreSQL serialization
- * failures (40001 / P2034) and deadlocks (40P01), using small jittered backoff.
+ * Executes a MongoDB transaction operation with bounded retries on write conflicts
+ * (MongoDB code 112 / Prisma P2034 / TransientTransactionError) using jittered backoff.
  */
 export async function withSerializableRetry<T>(
   operation: () => Promise<T>,
-  maxRetries = 3,
+  maxRetries = 25,
 ): Promise<T> {
   let attempt = 0;
   while (true) {
@@ -27,13 +58,14 @@ export async function withSerializableRetry<T>(
       return await operation();
     } catch (err) {
       attempt += 1;
-      if (!isRetryablePgCode(err) || attempt > maxRetries) {
+      if (!isRetryableDbError(err) || attempt > maxRetries) {
         throw err;
       }
-      const backoffMs = 15 * attempt + Math.floor(Math.random() * 25);
+      const base = Math.min(80, 10 + attempt * 4);
+      const backoffMs = base + Math.floor(Math.random() * 35);
       logger.warn(
         { attempt, backoffMs },
-        'Retrying database transaction after serialization conflict',
+        'Retrying MongoDB transaction after write conflict',
       );
       await new Promise((r) => setTimeout(r, backoffMs));
     }

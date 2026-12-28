@@ -13,7 +13,7 @@ import { ApiError, apiFetch } from '@/lib/api';
 
 interface SystemHealthDto {
   timestamp: string;
-  postgres: { status: string; latencyMs: number };
+  mongodb: { status: string; latencyMs: number };
   redis: { status: string };
   outbox: { pendingCount: number; dlqCount: number };
   sessions: { activeStaffSessions: number };
@@ -145,10 +145,10 @@ export function SystemHealthPage() {
               <CardContent className="p-4">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase text-ink-secondary">
                   <Database className="h-4 w-4 text-brand" aria-hidden="true" />
-                  <span>PostgreSQL</span>
+                  <span>MongoDB</span>
                 </div>
-                <p className="mt-1 text-2xl font-bold text-ink-primary">{health.postgres.status}</p>
-                <p className="text-xs text-ink-secondary">{health.postgres.latencyMs} ms</p>
+                <p className="mt-1 text-2xl font-bold text-ink-primary">{health.mongodb.status}</p>
+                <p className="text-xs text-ink-secondary">{health.mongodb.latencyMs} ms</p>
               </CardContent>
             </Card>
 

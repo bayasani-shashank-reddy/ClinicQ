@@ -45,5 +45,5 @@ EXPOSE 4000
 
 # Single-service demo mode serves both Web PWA and API + Socket.io (+ optional in-process worker)
 # Separate worker command (optional): node apps/api/dist/worker.js
-# Migration release step: pnpm --filter @clinicq/api exec prisma migrate deploy
+# Schema/index release step: pnpm --filter @clinicq/api exec prisma db push && pnpm --filter @clinicq/api db:indexes
 CMD ["node", "apps/api/dist/server.js"]

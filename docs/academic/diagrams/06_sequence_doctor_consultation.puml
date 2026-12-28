@@ -10,14 +10,14 @@ actor Doctor
 participant "QueueBoard\n(React)" as UI
 participant "QueueService\n(queue/service.ts)" as Queue
 participant "FairnessEngine\n(fairness.ts)" as Fairness
-database "PostgreSQL 16\n(Serializable TX)" as DB
+database "MongoDB 7 (rs0)\n(Replica Set TX)" as DB
 participant "Socket.io\nServer" as Socket
 actor "Patient (LiveToken) &\nTV Waiting Board" as Views
 
 == Step 1: Call Next Checked-In Patient ==
 Doctor -> UI : Click "Call Next"
 UI -> Queue : POST /queue/doctor/:id/call-next
-Queue -> DB : BEGIN SERIALIZABLE TX
+Queue -> DB : BEGIN MONGODB TX
 DB -> DB : Assert clinicId & doctor.userId === actorUserId (else 403)
 DB -> DB : Assert dayState.queueStatus != 'paused' (else 409 QUEUE_PAUSED)
 DB -> DB : Assert no active 'in_consultation' (else 409 CONSULTATION_IN_PROGRESS)

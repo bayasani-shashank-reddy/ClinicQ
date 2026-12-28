@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "mongodb"
   url      = env("DATABASE_URL")
 }
 
@@ -83,7 +83,7 @@ enum OutboxStatus {
 }
 
 model Clinic {
-  id                    String                 @id @default(uuid()) @db.Uuid
+  id                    String                 @id @default(uuid()) @map("_id")
   name                  String
   address               String
   phone                 String
@@ -91,8 +91,8 @@ model Clinic {
   slug                  String                 @unique
   description           String?
   settings              Json                   @default("{}")
-  createdAt             DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt             DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt             DateTime               @default(now()) @map("created_at")
+  updatedAt             DateTime               @updatedAt @map("updated_at")
   users                 User[]
   doctors               Doctor[]
   services              ClinicService[]
@@ -109,24 +109,25 @@ model Clinic {
 }
 
 model User {
-  id                String                @id @default(uuid()) @db.Uuid
+  id                String                @id @default(uuid()) @map("_id")
   role              Role
   name              String
   phone             String                @unique
-  email             String?               @unique
+  // Unique partial index (email: { $gt: "" }) created by scripts/ensure-indexes.ts
+  email             String?
   passwordHash      String?               @map("password_hash")
-  clinicId          String?               @map("clinic_id") @db.Uuid
+  clinicId          String?               @map("clinic_id")
   permissions       Json                  @default("{}")
   preferredLocale   String                @default("en") @map("preferred_locale")
   quietHoursStart   String?               @map("quiet_hours_start")
   quietHoursEnd     String?               @map("quiet_hours_end")
-  consentAcceptedAt DateTime?             @map("consent_accepted_at") @db.Timestamptz(6)
+  consentAcceptedAt DateTime?             @map("consent_accepted_at")
   optedOut          Boolean               @default(false) @map("opted_out")
-  deletedAt         DateTime?             @map("deleted_at") @db.Timestamptz(6)
-  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt         DateTime?             @map("deleted_at")
+  createdAt         DateTime              @default(now()) @map("created_at")
+  updatedAt         DateTime              @updatedAt @map("updated_at")
 
-  clinic            Clinic?               @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+  clinic            Clinic?               @relation(fields: [clinicId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   doctorProfile     Doctor?
   patientBookings   Appointment[]         @relation("PatientAppointments")
   sessions          UserSession[]
@@ -141,15 +142,15 @@ model User {
 }
 
 model UserSession {
-  id         String    @id @default(uuid()) @db.Uuid
-  userId     String    @map("user_id") @db.Uuid
+  id         String    @id @default(uuid()) @map("_id")
+  userId     String    @map("user_id")
   jti        String    @unique
   userAgent  String?   @map("user_agent")
   ipAddress  String?   @map("ip_address")
-  lastUsedAt DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(6)
-  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
-  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastUsedAt DateTime  @default(now()) @map("last_used_at")
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
 
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -158,26 +159,26 @@ model UserSession {
 }
 
 model OtpChallenge {
-  phone     String   @id
+  phone     String   @id @map("_id")
   otpHash   String   @map("otp_hash")
   attempts  Int      @default(0)
-  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
 
   @@index([expiresAt])
   @@map("otp_challenges")
 }
 
 model ClinicService {
-  id              String                @id @default(uuid()) @db.Uuid
-  clinicId        String                @map("clinic_id") @db.Uuid
+  id              String                @id @default(uuid()) @map("_id")
+  clinicId        String                @map("clinic_id")
   name            String
   description     String?
   durationMinutes Int                   @map("duration_minutes")
   bufferMinutes   Int                   @default(0) @map("buffer_minutes")
   isActive        Boolean               @default(true) @map("is_active")
-  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt       DateTime              @default(now()) @map("created_at")
+  updatedAt       DateTime              @updatedAt @map("updated_at")
 
   clinic          Clinic                @relation(fields: [clinicId], references: [id], onDelete: Cascade)
   appointments    Appointment[]
@@ -189,20 +190,20 @@ model ClinicService {
 }
 
 model Doctor {
-  id                String                @id @default(uuid()) @db.Uuid
-  clinicId          String                @map("clinic_id") @db.Uuid
-  userId            String                @unique @map("user_id") @db.Uuid
+  id                String                @id @default(uuid()) @map("_id")
+  clinicId          String                @map("clinic_id")
+  userId            String                @unique @map("user_id")
   specialization    String
   slotMinutes       Int                   @map("slot_minutes")
   avgConsultMinutes Int                   @default(10) @map("avg_consult_minutes")
   roomLabel         String?               @map("room_label")
   draftRanges       Json?                 @map("draft_ranges")
   isActive          Boolean               @default(true) @map("is_active")
-  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt         DateTime              @default(now()) @map("created_at")
+  updatedAt         DateTime              @updatedAt @map("updated_at")
 
-  clinic            Clinic                @relation(fields: [clinicId], references: [id], onDelete: Restrict)
-  user              User                  @relation(fields: [userId], references: [id], onDelete: Restrict)
+  clinic            Clinic                @relation(fields: [clinicId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  user              User                  @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   schedules         DoctorSchedule[]
   exceptions        ScheduleException[]
   appointments      Appointment[]
@@ -216,13 +217,13 @@ model Doctor {
 }
 
 model DoctorSchedule {
-  id        String   @id @default(uuid()) @db.Uuid
-  doctorId  String   @map("doctor_id") @db.Uuid
+  id        String   @id @default(uuid()) @map("_id")
+  doctorId  String   @map("doctor_id")
   weekday   Int
   startTime String   @map("start_time")
   endTime   String   @map("end_time")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   doctor    Doctor   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
 
@@ -231,35 +232,36 @@ model DoctorSchedule {
 }
 
 model ScheduleException {
-  id                String        @id @default(uuid()) @db.Uuid
-  doctorId          String        @map("doctor_id") @db.Uuid
-  date              DateTime      @db.Date
+  id                String        @id @default(uuid()) @map("_id")
+  doctorId          String        @map("doctor_id")
+  date              DateTime
   kind              ExceptionKind
   startTime         String?       @map("start_time")
   endTime           String?       @map("end_time")
   note              String?
   approvalStatus    String        @default("approved") @map("approval_status")
-  requestedByUserId String?       @map("requested_by_user_id") @db.Uuid
-  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  requestedByUserId String?       @map("requested_by_user_id")
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
 
-  doctor    Doctor        @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  doctor            Doctor        @relation(fields: [doctorId], references: [id], onDelete: Cascade)
 
   @@unique([doctorId, date])
   @@map("schedule_exceptions")
 }
 
 model Appointment {
-  id                String            @id @default(uuid()) @db.Uuid
-  clinicId          String            @map("clinic_id") @db.Uuid
-  doctorId          String            @map("doctor_id") @db.Uuid
-  patientId         String            @map("patient_id") @db.Uuid
-  serviceId         String?           @map("service_id") @db.Uuid
-  visitDate         DateTime          @map("visit_date") @db.Date
-  slotStart         DateTime          @map("slot_start") @db.Timestamptz(6)
-  slotEnd           DateTime          @map("slot_end") @db.Timestamptz(6)
+  id                String            @id @default(uuid()) @map("_id")
+  clinicId          String            @map("clinic_id")
+  doctorId          String            @map("doctor_id")
+  patientId         String            @map("patient_id")
+  serviceId         String?           @map("service_id")
+  visitDate         DateTime          @map("visit_date")
+  slotStart         DateTime          @map("slot_start")
+  slotEnd           DateTime          @map("slot_end")
   tokenNo           Int               @map("token_no")
-  refCode           String?           @unique @map("ref_code")
+  // Unique partial index (ref_code: { $gt: "" }) created by scripts/ensure-indexes.ts
+  refCode           String?           @map("ref_code")
   status            AppointmentStatus @default(booked)
   statusReason      String?           @map("status_reason")
   adminNote         String?           @map("admin_note")
@@ -270,89 +272,92 @@ model Appointment {
   actualWaitMinutes Float?            @map("actual_wait_minutes")
   source            AppointmentSource @default(online)
   cancelReason      String?           @map("cancel_reason")
-  checkedInAt       DateTime?         @map("checked_in_at") @db.Timestamptz(6)
-  consultStartedAt  DateTime?         @map("consult_started_at") @db.Timestamptz(6)
-  consultEndedAt    DateTime?         @map("consult_ended_at") @db.Timestamptz(6)
+  checkedInAt       DateTime?         @map("checked_in_at")
+  consultStartedAt  DateTime?         @map("consult_started_at")
+  consultEndedAt    DateTime?         @map("consult_ended_at")
   idempotencyKey    String            @map("idempotency_key")
-  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
 
-  clinic            Clinic            @relation(fields: [clinicId], references: [id], onDelete: Restrict)
-  doctor            Doctor            @relation(fields: [doctorId], references: [id], onDelete: Restrict)
-  patient           User              @relation("PatientAppointments", fields: [patientId], references: [id], onDelete: Restrict)
-  service           ClinicService?    @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  clinic            Clinic            @relation(fields: [clinicId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  doctor            Doctor            @relation(fields: [doctorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  patient           User              @relation("PatientAppointments", fields: [patientId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  service           ClinicService?    @relation(fields: [serviceId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   notifications     Notification[]
   queueEvents       QueueEvent[]
   feedback          PatientFeedback?
 
-  // NOTE: one_booking_per_slot (partial unique index WHERE status <> 'cancelled'),
-  // one_booking_per_request, and one_token_per_doctor_day are defined in SQL migrations.
+  // NOTE: Partial unique index `one_booking_per_slot` (listing active statuses with $in),
+  // `one_booking_per_request`, `appointments_ref_code_unique_partial`, and
+  // `appointments_doctor_visit_status_idx` are created and verified by scripts/ensure-indexes.ts.
   @@unique([doctorId, visitDate, tokenNo], map: "one_token_per_doctor_day")
+  @@unique([patientId, idempotencyKey], map: "one_booking_per_request")
   @@index([patientId, visitDate])
   @@map("appointments")
 }
 
 model DoctorDay {
-  doctorId             String      @map("doctor_id") @db.Uuid
-  visitDate            DateTime    @map("visit_date") @db.Date
+  id                   String      @id @default(uuid()) @map("_id")
+  doctorId             String      @map("doctor_id")
+  visitDate            DateTime    @map("visit_date")
   nowServingToken      Int         @default(0) @map("now_serving_token")
   nextTokenNo          Int         @default(0) @map("next_token_no")
   eventSeq             BigInt      @default(0) @map("event_seq")
   queueStatus          QueueStatus @default(open) @map("queue_status")
   delayNote            String?     @map("delay_note")
-  pauseStartedAt       DateTime?   @map("pause_started_at") @db.Timestamptz(6)
+  pauseStartedAt       DateTime?   @map("pause_started_at")
   pauseDurationMinutes Int?        @map("pause_duration_minutes")
   gracePeriodMinutes   Int         @default(15) @map("grace_period_minutes")
   fairnessPolicy       String      @default("scheduled_first") @map("fairness_policy")
   roomLabel            String?     @map("room_label")
-  updatedAt            DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedAt            DateTime    @updatedAt @map("updated_at")
 
   doctor               Doctor      @relation(fields: [doctorId], references: [id], onDelete: Cascade)
 
-  @@id([doctorId, visitDate])
+  @@unique([doctorId, visitDate], map: "doctor_days_doctor_visit_unique")
   @@map("doctor_days")
 }
 
 model QueueEvent {
-  id            String       @id @default(uuid()) @db.Uuid
-  clinicId      String       @map("clinic_id") @db.Uuid
-  doctorId      String       @map("doctor_id") @db.Uuid
-  visitDate     DateTime     @map("visit_date") @db.Date
-  appointmentId String?      @map("appointment_id") @db.Uuid
-  actorUserId   String?      @map("actor_user_id") @db.Uuid
+  id            String       @id @default(uuid()) @map("_id")
+  clinicId      String       @map("clinic_id")
+  doctorId      String       @map("doctor_id")
+  visitDate     DateTime     @map("visit_date")
+  appointmentId String?      @map("appointment_id")
+  actorUserId   String?      @map("actor_user_id")
   eventType     String       @map("event_type")
   eventSeq      BigInt       @map("event_seq")
   reasonCode    String?      @map("reason_code")
   metadata      Json?
-  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdAt     DateTime     @default(now()) @map("created_at")
 
   clinic        Clinic       @relation(fields: [clinicId], references: [id], onDelete: Cascade)
   doctor        Doctor       @relation(fields: [doctorId], references: [id], onDelete: Cascade)
-  appointment   Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
-  actor         User?        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  actor         User?        @relation(fields: [actorUserId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([doctorId, visitDate, eventSeq])
   @@map("queue_events")
 }
 
 model AppointmentWaitlist {
-  id               String         @id @default(uuid()) @db.Uuid
-  clinicId         String         @map("clinic_id") @db.Uuid
-  doctorId         String         @map("doctor_id") @db.Uuid
-  patientId        String         @map("patient_id") @db.Uuid
-  serviceId        String?        @map("service_id") @db.Uuid
-  visitDate        DateTime       @map("visit_date") @db.Date
+  id               String         @id @default(uuid()) @map("_id")
+  clinicId         String         @map("clinic_id")
+  doctorId         String         @map("doctor_id")
+  patientId        String         @map("patient_id")
+  serviceId        String?        @map("service_id")
+  visitDate        DateTime       @map("visit_date")
   status           WaitlistStatus @default(waiting)
-  offeredSlotStart DateTime?      @map("offered_slot_start") @db.Timestamptz(6)
-  offeredSlotEnd   DateTime?      @map("offered_slot_end") @db.Timestamptz(6)
-  offerExpiresAt   DateTime?      @map("offer_expires_at") @db.Timestamptz(6)
-  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  offeredSlotStart DateTime?      @map("offered_slot_start")
+  offeredSlotEnd   DateTime?      @map("offered_slot_end")
+  offerExpiresAt   DateTime?      @map("offer_expires_at")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
 
   clinic           Clinic         @relation(fields: [clinicId], references: [id], onDelete: Cascade)
   doctor           Doctor         @relation(fields: [doctorId], references: [id], onDelete: Cascade)
   patient          User           @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  service          ClinicService? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  service          ClinicService? @relation(fields: [serviceId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([doctorId, visitDate, status, createdAt])
   @@index([patientId, status])
@@ -360,32 +365,34 @@ model AppointmentWaitlist {
 }
 
 model Notification {
-  id             String              @id @default(uuid()) @db.Uuid
-  appointmentId  String              @map("appointment_id") @db.Uuid
-  outboxId       String?             @unique @map("outbox_id") @db.Uuid
+  id             String              @id @default(uuid()) @map("_id")
+  appointmentId  String              @map("appointment_id")
+  // Unique partial index (outbox_id: { $gt: "" }) created by scripts/ensure-indexes.ts
+  outboxId       String?             @map("outbox_id")
   type           NotificationType
   channel        NotificationChannel
   locale         String              @default("en")
   status         NotificationStatus  @default(pending)
   providerMsgId  String?             @map("provider_msg_id")
   attempts       Int                 @default(0)
-  scheduledFor   DateTime            @map("scheduled_for") @db.Timestamptz(6)
-  sentAt         DateTime?           @map("sent_at") @db.Timestamptz(6)
-  deadLetteredAt DateTime?           @map("dead_lettered_at") @db.Timestamptz(6)
+  scheduledFor   DateTime            @map("scheduled_for")
+  sentAt         DateTime?           @map("sent_at")
+  deadLetteredAt DateTime?           @map("dead_lettered_at")
   error          String?
-  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
 
   appointment    Appointment         @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
 
+  @@index([status, scheduledFor], map: "notifications_status_scheduled_idx")
   @@map("notifications")
 }
 
 model NotificationOutbox {
-  id            String              @id @default(uuid()) @db.Uuid
-  appointmentId String              @map("appointment_id") @db.Uuid
-  clinicId      String              @map("clinic_id") @db.Uuid
-  patientId     String              @map("patient_id") @db.Uuid
+  id            String              @id @default(uuid()) @map("_id")
+  appointmentId String              @map("appointment_id")
+  clinicId      String              @map("clinic_id")
+  patientId     String              @map("patient_id")
   type          NotificationType
   channel       NotificationChannel
   locale        String              @default("en")
@@ -393,10 +400,10 @@ model NotificationOutbox {
   status        OutboxStatus        @default(pending)
   attempts      Int                 @default(0)
   lastError     String?             @map("last_error")
-  scheduledFor  DateTime            @map("scheduled_for") @db.Timestamptz(6)
-  processedAt   DateTime?           @map("processed_at") @db.Timestamptz(6)
-  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  scheduledFor  DateTime            @map("scheduled_for")
+  processedAt   DateTime?           @map("processed_at")
+  createdAt     DateTime            @default(now()) @map("created_at")
+  updatedAt     DateTime            @updatedAt @map("updated_at")
 
   @@index([status, scheduledFor])
   @@index([clinicId, createdAt])
@@ -404,27 +411,27 @@ model NotificationOutbox {
 }
 
 model WebhookEvent {
-  id          String   @id @default(uuid()) @db.Uuid
+  id          String   @id @default(uuid()) @map("_id")
   provider    String
   eventKey    String   @map("event_key")
   payloadHash String   @map("payload_hash")
   status      String   @default("processed")
-  receivedAt  DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+  receivedAt  DateTime @default(now()) @map("received_at")
 
-  @@unique([provider, eventKey])
+  @@unique([provider, eventKey], map: "webhook_events_provider_key_unique")
   @@map("webhook_events")
 }
 
 model NotificationTemplate {
-  id        String              @id @default(uuid()) @db.Uuid
-  clinicId  String              @map("clinic_id") @db.Uuid
+  id        String              @id @default(uuid()) @map("_id")
+  clinicId  String              @map("clinic_id")
   type      NotificationType
   locale    String              @default("en")
   channel   NotificationChannel @default(whatsapp)
   body      String
   isActive  Boolean             @default(true) @map("is_active")
-  createdAt DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt DateTime            @default(now()) @map("created_at")
+  updatedAt DateTime            @updatedAt @map("updated_at")
 
   clinic    Clinic              @relation(fields: [clinicId], references: [id], onDelete: Cascade)
 
@@ -433,14 +440,14 @@ model NotificationTemplate {
 }
 
 model PatientFeedback {
-  id            String      @id @default(uuid()) @db.Uuid
-  clinicId      String      @map("clinic_id") @db.Uuid
-  doctorId      String      @map("doctor_id") @db.Uuid
-  appointmentId String      @unique @map("appointment_id") @db.Uuid
-  patientId     String      @map("patient_id") @db.Uuid
+  id            String      @id @default(uuid()) @map("_id")
+  clinicId      String      @map("clinic_id")
+  doctorId      String      @map("doctor_id")
+  appointmentId String      @unique @map("appointment_id")
+  patientId     String      @map("patient_id")
   rating        Int
   comment       String?
-  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdAt     DateTime    @default(now()) @map("created_at")
 
   clinic        Clinic      @relation(fields: [clinicId], references: [id], onDelete: Cascade)
   doctor        Doctor      @relation(fields: [doctorId], references: [id], onDelete: Cascade)
@@ -452,50 +459,63 @@ model PatientFeedback {
 }
 
 model SystemHealthEvent {
-  id        String   @id @default(uuid()) @db.Uuid
-  clinicId  String?  @map("clinic_id") @db.Uuid
+  id        String   @id @default(uuid()) @map("_id")
+  clinicId  String?  @map("clinic_id")
   component String
   status    String
   summary   String
   metadata  Json?
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at")
 
-  clinic    Clinic?  @relation(fields: [clinicId], references: [id], onDelete: SetNull)
+  clinic    Clinic?  @relation(fields: [clinicId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([component, createdAt])
   @@map("system_health_events")
 }
 
+model AuditHead {
+  clinicId  String   @id @map("_id")
+  seq       Int      @default(0)
+  headHash  String?  @map("head_hash")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("audit_heads")
+}
+
 model AuditLog {
-  id           String   @id @default(uuid()) @db.Uuid
-  clinicId     String   @map("clinic_id") @db.Uuid
-  actorUserId  String?  @map("actor_user_id") @db.Uuid
+  id           String   @id @default(uuid()) @map("_id")
+  clinicId     String   @map("clinic_id")
+  seq          Int      @default(0)
+  actorUserId  String?  @map("actor_user_id")
   action       String
   entityType   String   @map("entity_type")
   entityId     String   @map("entity_id")
   metadata     Json?
   previousHash String?  @map("previous_hash")
   entryHash    String?  @map("entry_hash")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdAt    DateTime @default(now()) @map("created_at")
 
   clinic       Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
-  actor        User?    @relation("ActorAuditLogs", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actor        User?    @relation("ActorAuditLogs", fields: [actorUserId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
+  // Descending index audit_logs_clinic_created_idx & unique partial audit_logs_clinic_seq_unique
+  // are created and verified by scripts/ensure-indexes.ts.
+  @@index([clinicId, seq])
   @@map("audit_logs")
 }
 
 model ShiftHandover {
-  id                   String   @id @default(uuid()) @db.Uuid
-  clinicId             String   @map("clinic_id") @db.Uuid
-  authorUserId         String   @map("author_user_id") @db.Uuid
+  id                   String   @id @default(uuid()) @map("_id")
+  clinicId             String   @map("clinic_id")
+  authorUserId         String   @map("author_user_id")
   shiftLabel           String   @map("shift_label")
   summary              String
   openActionItems      String?  @map("open_action_items")
   pendingCountSnapshot Int      @default(0) @map("pending_count_snapshot")
-  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now()) @map("created_at")
 
   clinic               Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
-  author               User     @relation(fields: [authorUserId], references: [id], onDelete: Restrict)
+  author               User     @relation(fields: [authorUserId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([clinicId, createdAt])
   @@map("shift_handovers")

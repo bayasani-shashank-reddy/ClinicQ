@@ -18,14 +18,14 @@ flowchart LR
   Worker["BullMQ Reminder Worker\n(worker.ts)"]
   Messaging["Messaging Provider\n(Mock / MSG91 SMS / WhatsApp Cloud)"]
 
-  PG["PostgreSQL 16 (UTC)\nPartial Unique Index\n9 Tables + Audit Log"]
+  PG["MongoDB 7 Replica Set (rs0)\nPartial Unique Indexes ($in)\n21 Collections + AuditHead Chain"]
   Redis["Redis 7 (noeviction)\nOTP Store + Rate Limits +\nSocket.io Adapter + Queues"]
 
   Patient -->|"HTTPS + JWT + Socket.io"| API
   Staff -->|"HTTPS + JWT + Socket.io"| API
   Board -->|"Public Read + Socket.io"| API
 
-  API -->|"ACID Transactions"| PG
+  API -->|"Replica Set Transactions"| PG
   API -->|"Holds, OTP, Pub/Sub, Jobs"| Redis
   Redis -->|"Reminder & Avg Jobs"| Worker
   Worker -->|"Update Delivery Status"| PG
@@ -34,10 +34,10 @@ flowchart LR
 
 ### Core Engineering Guarantees
 
-- **Zero Double-Booking at the Database Layer:** Raw SQL partial unique index `one_booking_per_slot` on `appointments(doctor_id, slot_start) WHERE status <> 'cancelled'` and unique `(patient_id, idempotency_key)` enforcement. Booking regenerates schedule slots server-side in a serializable transaction and returns `409 SLOT_TAKEN` on contention.
+- **Zero Double-Booking at the Database Layer:** MongoDB partial unique index `one_booking_per_slot` on `appointments(doctor_id, slot_start)` listing all active statuses (`$in: ['booked', 'checked_in', 'in_consultation', 'completed', 'no_show']`) and unique `(patient_id, idempotency_key)` enforcement (`docs/mongodb-migration.md`). Booking regenerates schedule slots server-side in a MongoDB replica-set transaction with write-conflict retry (`withSerializableRetry`) and returns `409 SLOT_TAKEN` on contention.
 - **Fail-Open Availability:** Optional Redis slot holds and sliding-window rate limiters degrade safely so bookings continue even if Redis is temporarily unavailable.
-- **Timezone & Privacy Discipline:** All timestamps persist in UTC (`timestamptz`) and compute `visit_date` and display times in the clinic timezone (`Asia/Kolkata`). The public `/board/:clinicSlug` endpoint exposes token numbers only—never patient names or phone numbers. DPDP Act support includes explicit signup consent and `DELETE /auth/me` data anonymization + future booking cancellation.
-- **Single-Source Queue & Real-Time Engine:** Every status move passes `canTransition(from, to)` (`booked -> checked_in -> in_consultation -> completed`, with allowed `no_show` / `cancelled` edges), commits to PostgreSQL before emitting `Socket.io` updates across API instances via `@socket.io/redis-adapter`, and records `audit_logs`.
+- **Timezone & Privacy Discipline:** All timestamps persist in UTC (BSON `Date`) and compute `visit_date` and display times in the clinic timezone (`Asia/Kolkata`). The public `/board/:clinicSlug` endpoint exposes token numbers only—never patient names or phone numbers. DPDP Act support includes explicit signup consent and `DELETE /auth/me` data anonymization + future booking cancellation.
+- **Single-Source Queue & Real-Time Engine:** Every status move passes `canTransition(from, to)` (`booked -> checked_in -> in_consultation -> completed`, with allowed `no_show` / `cancelled` edges), commits to MongoDB before emitting `Socket.io` updates across API instances via `@socket.io/redis-adapter`, and appends a hash-chained `audit_logs` entry serialized via `audit_heads`.
 - **Reliable Notifications:** `worker.ts` runs as a separate process using BullMQ with deterministic job IDs (`{appointmentId}__reminder-24h`, etc.), 5 exponential retries, automatic WhatsApp-to-SMS fallback, `X-Hub-Signature-256` webhook verification, and `STOP` opt-out enforcement.
 - **Wait-Time Range Baseline Note:** Wait-time estimates compute `patients_ahead * avg_last_20_completed_consults + remaining_current_consult_time`, always presented as a conservative range (`"20 to 30 min"`). **Baseline note:** Seed data populates 20 synthetic historical completed consultations per doctor in [`prisma/seed.ts`](apps/api/prisma/seed.ts) so initial wait-time ranges behave realistically from day one until real clinic consultation durations accumulate and overwrite the rolling baseline via the nightly average job.
 
@@ -55,8 +55,8 @@ flowchart LR
 ├── tests/
 │   └── e2e/                 # Playwright multi-window real-time E2E + screenshot capture + Lighthouse audit runner
 ├── Dockerfile               # Single multi-stage image supporting both API (server.js) and Worker (worker.js)
-├── docker-compose.yml       # Local PostgreSQL 16 (UTC) + Redis 7 (appendonly + noeviction)
-└── .github/workflows/ci.yml # Lint, typecheck, Prisma migrate, API/Web tests, Docker build, production hooks
+├── docker-compose.yml       # Local MongoDB 7 replica set (rs0) + Redis 7 (appendonly + noeviction)
+└── .github/workflows/ci.yml # Lint, typecheck, Prisma db push + db:indexes, API/Web tests, Docker build
 ```
 
 ---
@@ -66,7 +66,7 @@ flowchart LR
 ### Prerequisites
 
 - **Node.js** 22+ and **pnpm** 12 (`corepack enable`)
-- **Docker** (for PostgreSQL 16 and Redis 7 via Docker Compose)
+- **Docker** (for MongoDB 7 replica set `rs0` and Redis 7 via Docker Compose)
 
 ### 1. Start Infrastructure & Configure Environment
 
@@ -75,13 +75,13 @@ cp .env.example .env
 docker compose up -d
 ```
 
-### 2. Install Dependencies, Migrate, and Seed
+### 2. Install Dependencies, Push Schema & Indexes, and Seed
 
 ```bash
 pnpm install
 pnpm --filter @clinicq/shared build
 pnpm --filter @clinicq/api db:generate
-pnpm --filter @clinicq/api db:migrate
+pnpm --filter @clinicq/api db:migrate   # prisma db push + ensure/verify MongoDB indexes
 pnpm --filter @clinicq/api db:seed
 ```
 

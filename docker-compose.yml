@@ -1,23 +1,22 @@
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: clinicq-postgres
+  mongo:
+    image: mongo:7
+    container_name: clinicq-mongo
     restart: unless-stopped
-    environment:
-      POSTGRES_USER: clinicq
-      POSTGRES_PASSWORD: clinicq_dev_password
-      POSTGRES_DB: clinicq
-      TZ: UTC
-      PGTZ: UTC
+    command: ['mongod', '--replSet', 'rs0', '--bind_ip_all', '--port', '27017']
     ports:
-      - '5432:5432'
+      - '27017:27017'
     volumes:
-      - clinicq_pgdata:/var/lib/postgresql/data
+      - clinicq_mongodata:/data/db
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U clinicq -d clinicq']
+      test:
+        [
+          'CMD-SHELL',
+          'mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({ _id: \"rs0\", members: [{ _id: 0, host: \"localhost:27017\" }] }).ok }" | grep -q 1',
+        ]
       interval: 5s
-      timeout: 5s
-      retries: 10
+      timeout: 10s
+      retries: 20
 
   redis:
     image: redis:7-alpine
@@ -35,5 +34,5 @@ services:
       retries: 10
 
 volumes:
-  clinicq_pgdata:
+  clinicq_mongodata:
   clinicq_redisdata:

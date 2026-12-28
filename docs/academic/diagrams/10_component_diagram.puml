@@ -30,7 +30,7 @@ package "apps/api (Node.js + Express 5 + BullMQ)" {
   [BullMQ Reminder, Recovery\n& Messaging Providers] as WorkerMod
 }
 
-database "PostgreSQL 16\n(Prisma ORM)" as Postgres
+database "MongoDB 7 (rs0)\n(Prisma ORM)" as MongoDB
 database "Redis 7\n(Holds, Cache, Queues, PubSub)" as Redis
 cloud "Meta WhatsApp Cloud API\n& MSG91 SMS" as ExtMessaging
 
@@ -58,17 +58,17 @@ SchedMod --> QueueMod : broadcastDoctorDayUpdate()
 QueueMod --> SocketMod : emit queue/token/board events
 BookMod --> WorkerMod : transactional notification_outbox
 
-AuthMod --> Postgres
-SchedMod --> Postgres
-BookMod --> Postgres
-QueueMod --> Postgres
-AdminMod --> Postgres
+AuthMod --> MongoDB
+SchedMod --> MongoDB
+BookMod --> MongoDB
+QueueMod --> MongoDB
+AdminMod --> MongoDB
 
 AuthMod --> Redis
 BookMod --> Redis
 SocketMod --> Redis
 WorkerMod --> Redis
-WorkerMod --> Postgres
+WorkerMod --> MongoDB
 WorkerMod --> ExtMessaging : HTTPS
 
 @enduml

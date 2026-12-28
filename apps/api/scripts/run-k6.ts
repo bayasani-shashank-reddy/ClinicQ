@@ -60,10 +60,8 @@ async function main(): Promise<void> {
     : ['--import', 'tsx', 'src/server.ts'];
   const baseDbUrl =
     process.env.DATABASE_URL ||
-    'postgresql://clinicq:clinicq_dev_password@localhost:5432/clinicq?schema=public';
-  const pooledDbUrl = baseDbUrl.includes('connection_limit')
-    ? baseDbUrl
-    : `${baseDbUrl}${baseDbUrl.includes('?') ? '&' : '?'}connection_limit=30&pool_timeout=20`;
+    'mongodb://localhost:27017/clinicq?replicaSet=rs0';
+  const pooledDbUrl = baseDbUrl;
 
   const apiProc = spawn('node', serverArgs, {
     cwd: apiDir,

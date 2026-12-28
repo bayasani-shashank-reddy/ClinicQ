@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../config/db.js';
+import { isPrismaUniqueViolation } from './AppError.js';
+import { RetryableTransactionError, withSerializableRetry } from './dbRetry.js';
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
@@ -61,23 +63,16 @@ function computeEntryHash(
   return crypto.createHash('sha256').update(payload).digest('hex');
 }
 
-export async function recordAuditLog(db: DbClient, input: AuditInput): Promise<void> {
-  if ('$executeRawUnsafe' in db || '$executeRaw' in db) {
-    // Serialize per-clinic audit log insertions within a transaction to prevent hash chain forks
-    await (db as typeof prisma)
-      .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`audit:${input.clinicId}`}))`.catch(
-      () => undefined,
-    );
-  }
-
-  const prev = await db.auditLog.findFirst({
+async function appendAuditLogTx(tx: Prisma.TransactionClient, input: AuditInput): Promise<void> {
+  // Serialize per-clinic audit log writes by updating the clinic's AuditHead document inside
+  // the MongoDB transaction. Concurrent writers trigger WriteConflict (P2034) and retry cleanly.
+  const existingHead = await tx.auditHead.findUnique({
     where: { clinicId: input.clinicId },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { entryHash: true },
   });
 
+  const previousHash = existingHead?.headHash ?? null;
+  const seq = (existingHead?.seq ?? 0) + 1;
   const id = crypto.randomUUID();
-  const previousHash = prev?.entryHash ?? null;
   const sanitizedMeta = input.metadata
     ? (canonicalize(input.metadata) as Record<string, unknown>)
     : undefined;
@@ -92,10 +87,29 @@ export async function recordAuditLog(db: DbClient, input: AuditInput): Promise<v
     metadataJson,
   });
 
-  await db.auditLog.create({
+  try {
+    if (existingHead) {
+      await tx.auditHead.update({
+        where: { clinicId: input.clinicId },
+        data: { seq, headHash: entryHash },
+      });
+    } else {
+      await tx.auditHead.create({
+        data: { clinicId: input.clinicId, seq, headHash: entryHash },
+      });
+    }
+  } catch (err) {
+    if (isPrismaUniqueViolation(err)) {
+      throw new RetryableTransactionError('Concurrent audit head initialization conflict', err);
+    }
+    throw err;
+  }
+
+  await tx.auditLog.create({
     data: {
       id,
       clinicId: input.clinicId,
+      seq,
       actorUserId: input.actorUserId ?? null,
       action: input.action,
       entityType: input.entityType,
@@ -107,6 +121,16 @@ export async function recordAuditLog(db: DbClient, input: AuditInput): Promise<v
   });
 }
 
+export async function recordAuditLog(db: DbClient, input: AuditInput): Promise<void> {
+  if ('$transaction' in db && typeof db.$transaction === 'function') {
+    await withSerializableRetry(() =>
+      db.$transaction((tx) => appendAuditLogTx(tx, input)),
+    );
+    return;
+  }
+  await appendAuditLogTx(db, input);
+}
+
 export async function verifyClinicAuditChain(clinicId: string): Promise<{
   valid: boolean;
   checkedCount: number;
@@ -114,7 +138,7 @@ export async function verifyClinicAuditChain(clinicId: string): Promise<{
 }> {
   const logs = await prisma.auditLog.findMany({
     where: { clinicId, entryHash: { not: null } },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    orderBy: [{ seq: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
     select: {
       id: true,
       clinicId: true,

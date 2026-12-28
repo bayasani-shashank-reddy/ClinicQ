@@ -25,7 +25,7 @@ if (Available slot chosen?) then (Yes)
   if (Idempotency-Key already exists?) then (Yes)
     :Return existing Appointment (200 replay);
   else (No)
-    |PostgreSQL (Serializable TX)|
+    |MongoDB (Replica Set TX)|
     :Validate Doctor, Service & Slot Availability;
     if (Slot free & no active Waitlist offer?) then (Yes)
       :allocateNextToken() via doctor_days row lock;

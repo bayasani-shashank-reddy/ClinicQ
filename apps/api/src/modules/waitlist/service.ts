@@ -178,8 +178,9 @@ export async function declineWaitlistOffer(patientId: string, waitlistId: string
 }
 
 /**
- * Inside a cancellation/reschedule/expiry TX, locks and offers a reopened slot to the
- * earliest FIFO `waiting` patient using `FOR UPDATE SKIP LOCKED`, and records a notification.
+ * Inside a cancellation/reschedule/expiry TX, claims and offers a reopened slot to the
+ * earliest FIFO `waiting` patient using conditional `updateMany` (`status: 'waiting'`).
+ * Safe against concurrent cancellations in MongoDB transactions (WriteConflict retries).
  */
 export async function offerReopenedSlotToNextWaiterTx(
   tx: Prisma.TransactionClient,
@@ -191,29 +192,39 @@ export async function offerReopenedSlotToNextWaiterTx(
     slotEnd: Date;
   },
 ) {
-  const lockedRows = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id
-    FROM appointment_waitlist
-    WHERE doctor_id = ${input.doctorId}::uuid
-      AND visit_date = ${input.visitDate}::date
-      AND status = 'waiting'
-    ORDER BY created_at ASC
-    LIMIT 1
-    FOR UPDATE SKIP LOCKED
-  `;
-
-  const nextId = lockedRows[0]?.id;
-  if (!nextId) return null;
+  const candidates = await tx.appointmentWaitlist.findMany({
+    where: {
+      doctorId: input.doctorId,
+      visitDate: input.visitDate,
+      status: 'waiting',
+    },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    take: 5,
+    select: { id: true },
+  });
 
   const expiresAt = new Date(Date.now() + OFFER_TTL_MINUTES * 60_000);
-  const entry = await tx.appointmentWaitlist.update({
-    where: { id: nextId },
-    data: {
-      status: 'offered',
-      offeredSlotStart: input.slotStart,
-      offeredSlotEnd: input.slotEnd,
-      offerExpiresAt: expiresAt,
-    },
+  let claimedId: string | null = null;
+  for (const candidate of candidates) {
+    const claimed = await tx.appointmentWaitlist.updateMany({
+      where: { id: candidate.id, status: 'waiting' },
+      data: {
+        status: 'offered',
+        offeredSlotStart: input.slotStart,
+        offeredSlotEnd: input.slotEnd,
+        offerExpiresAt: expiresAt,
+      },
+    });
+    if (claimed.count === 1) {
+      claimedId = candidate.id;
+      break;
+    }
+  }
+
+  if (!claimedId) return null;
+
+  const entry = await tx.appointmentWaitlist.findUniqueOrThrow({
+    where: { id: claimedId },
     include: {
       clinic: { select: { timezone: true } },
       patient: {

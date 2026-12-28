@@ -5,7 +5,7 @@ describe('env startup validation', () => {
   const validEnv = {
     NODE_ENV: 'test',
     PORT: '4000',
-    DATABASE_URL: 'postgresql://clinicq:clinicq_dev_password@localhost:5432/clinicq',
+    DATABASE_URL: 'mongodb://localhost:27017/clinicq?replicaSet=rs0',
     REDIS_URL: 'redis://localhost:6379',
     JWT_ACCESS_SECRET: 'a_very_long_access_secret_at_least_32_characters',
     JWT_REFRESH_SECRET: 'a_very_long_refresh_secret_at_least_32_characters',

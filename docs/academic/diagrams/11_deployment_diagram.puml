@@ -4,31 +4,28 @@ skinparam shadowing false
 skinparam backgroundColor #FFFFFF
 skinparam defaultFontName Arial
 
-title ClinicQ - UML Deployment Diagram (Docker Compose & Node Runtime)
+title ClinicQ - UML Deployment Diagram (MongoDB Replica Set & Single-Service Demo)
 
 node "Client Devices\n(Mobile PWA / Clinic PC / TV Kiosk)" as ClientNode {
   artifact "React 19 Vite PWA Bundle\n(jsQR, qrcode, Socket.io-client)" as WebArtifact
 }
 
-node "Application Host (Node.js >= 20 LTS)" as AppHost {
-  node "Web Dev / Static Server (:5173 / CDN)" as WebNode {
-    artifact "apps/web (dist / Vite)" as DistArtifact
+node "Application Host (Render Free / Node.js >= 22 LTS)" as AppHost {
+  node "Single-Service Web + API Server (:4000)" as ApiNode {
+    artifact "apps/api/dist/server.js\n(Express 5 + Socket.io + Static apps/web/dist)" as ApiArtifact
   }
-  node "API Server Process (:4000)" as ApiNode {
-    artifact "apps/api/dist/server.js\n(Express 5 + Socket.io Server)" as ApiArtifact
-  }
-  node "Background Worker Process" as WorkerNode {
-    artifact "apps/api/dist/worker.js\n(BullMQ Reminder & Recovery Workers)" as WorkerArtifact
+  node "Background Worker (In-Process or worker.js)" as WorkerNode {
+    artifact "BullMQ Reminder & Recovery Workers" as WorkerArtifact
   }
 }
 
-node "Docker Engine Host (docker-compose.yml)" as DockerHost {
-  node "Container: clinicq-postgres\n(postgres:16-alpine :5432)" as PgContainer {
-    database "clinicq DB\n(20 Tables, Partial Indexes)" as PgDB
+node "Data Layer (Docker Compose Local / Cloud Hosted)" as DockerHost {
+  node "MongoDB 7 Replica Set (rs0 :27017)\n/ MongoDB Atlas Free Tier (M0)" as MongoContainer {
+    database "clinicq DB\n(21 Collections, Partial Unique Indexes)" as MongoDB
   }
-  folder "Docker Volume:\nclinicq_pgdata" as PgVol
+  folder "Docker Volume:\nclinicq_mongodata" as MongoVol
 
-  node "Container: clinicq-redis\n(redis:7-alpine :6379)" as RedisContainer {
+  node "Container: clinicq-redis\n(redis:7-alpine :6379 / Render Key Value)" as RedisContainer {
     database "Redis AOF Store\n(noeviction)" as RedisDB
   }
   folder "Docker Volume:\nclinicq_redisdata" as RedisVol
@@ -39,15 +36,14 @@ cloud "External Messaging Gateways" as CloudGW {
   node "MSG91 SMS Fallback API" as Msg91
 }
 
-ClientNode --> WebNode : HTTPS GET static PWA
-ClientNode --> ApiNode : HTTPS REST & WebSocket (:4000)
+ClientNode --> ApiNode : HTTPS PWA + REST + WebSocket
 
-ApiNode --> PgContainer : TCP 5432 (Prisma Pool)
+ApiNode --> MongoContainer : MongoDB Wire / SRV (Prisma 6)
 ApiNode --> RedisContainer : TCP 6379 (ioredis + Pub/Sub)
-WorkerNode --> PgContainer : TCP 5432 (Outbox / No-Show Sweep)
+WorkerNode --> MongoContainer : MongoDB Wire / SRV (Outbox / No-Show Sweep)
 WorkerNode --> RedisContainer : TCP 6379 (BullMQ Queues)
 
-PgContainer -- PgVol : persistent mount
+MongoContainer -- MongoVol : persistent mount
 RedisContainer -- RedisVol : AOF mount
 
 WorkerNode --> MetaCloud : HTTPS POST /messages

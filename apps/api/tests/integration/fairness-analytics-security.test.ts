@@ -166,7 +166,7 @@ describe('Queue Fairness, Analytics, Sessions, Services, Audit Integrity & Redis
       .get('/admin/system-health')
       .set('Authorization', `Bearer ${adminToken}`)
       .expect(200);
-    expect(healthRes.body.postgres.status).toBe('ok');
+    expect(healthRes.body.mongodb.status).toBe('ok');
     expect(healthRes.body.auditChain.valid).toBe(true);
 
     // 5. Session management & revocation

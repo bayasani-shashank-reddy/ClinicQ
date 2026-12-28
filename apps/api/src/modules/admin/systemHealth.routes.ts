@@ -15,8 +15,8 @@ adminHealthRouter.get(
   async (req: Request, res: Response): Promise<void> => {
     const clinicId = req.user!.clinicId;
     const dbStart = Date.now();
-    await prisma.$queryRaw`SELECT 1`;
-    const postgresLatencyMs = Date.now() - dbStart;
+    await prisma.$runCommandRaw({ ping: 1 });
+    const mongodbLatencyMs = Date.now() - dbStart;
 
     let redisStatus: 'ok' | 'degraded' = 'degraded';
     if (isRedisAvailable()) {
@@ -38,12 +38,12 @@ adminHealthRouter.get(
         prisma.userSession.count({
           where: {
             ...(clinicId ? { user: { clinicId } } : {}),
-            revokedAt: null,
+            OR: [{ revokedAt: null }, { revokedAt: { isSet: false } }],
             expiresAt: { gt: new Date() },
           },
         }),
         prisma.systemHealthEvent.findMany({
-          where: clinicId ? { OR: [{ clinicId }, { clinicId: null }] } : {},
+          where: clinicId ? { OR: [{ clinicId }, { clinicId: null }, { clinicId: { isSet: false } }] } : {},
           orderBy: { createdAt: 'desc' },
           take: 20,
         }),
@@ -54,7 +54,7 @@ adminHealthRouter.get(
 
     res.status(200).json({
       timestamp: new Date().toISOString(),
-      postgres: { status: 'ok', latencyMs: postgresLatencyMs },
+      mongodb: { status: 'ok', latencyMs: mongodbLatencyMs },
       redis: { status: redisStatus },
       outbox: { pendingCount: pendingOutboxCount, dlqCount },
       sessions: { activeStaffSessions: activeSessionsCount },
@@ -77,9 +77,17 @@ adminHealthRouter.get(
       await Promise.all([
         prisma.clinic.count(),
         prisma.doctor.count({ where: { isActive: true } }),
-        prisma.user.count({ where: { role: 'patient', deletedAt: null } }),
         prisma.user.count({
-          where: { role: { in: ['admin', 'receptionist', 'doctor'] }, deletedAt: null },
+          where: {
+            role: 'patient',
+            OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }],
+          },
+        }),
+        prisma.user.count({
+          where: {
+            role: { in: ['admin', 'receptionist', 'doctor'] },
+            OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }],
+          },
         }),
         prisma.appointment.count({
           where: {

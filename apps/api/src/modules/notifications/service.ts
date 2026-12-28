@@ -304,7 +304,10 @@ export async function triggerDelayNotices(doctorId: string, visitDate: Date): Pr
       doctorId,
       visitDate,
       status: { in: ['booked', 'checked_in'] },
-      patient: { optedOut: false, deletedAt: null },
+      patient: {
+        optedOut: false,
+        OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }],
+      },
     },
     include: {
       clinic: { select: { timezone: true } },

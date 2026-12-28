@@ -10,7 +10,7 @@ actor Patient
 participant "SlotPickerPage /\nConfirmSheet (React)" as UI
 participant "AppointmentsService\n(appointments/service.ts)" as Service
 database "Redis 7" as Redis
-database "PostgreSQL 16\n(Serializable TX)" as DB
+database "MongoDB 7 (rs0)\n(Replica Set TX)" as DB
 participant "Outbox & BullMQ\n(WhatsApp/SMS)" as Outbox
 participant "Socket.io\nServer" as Socket
 
@@ -30,7 +30,7 @@ Service -> DB : Check existing (patientId, idempotencyKey)
 alt Duplicate Idempotency-Key replay
   DB --> UI : 200 Existing Appointment (idempotentReplay: true)
 else New booking
-  Service -> DB : BEGIN SERIALIZABLE TX (withSerializableRetry)
+  Service -> DB : BEGIN MONGODB TX (withSerializableRetry)
   DB -> DB : Validate User, active Doctor, optional ClinicService
   DB -> DB : buildDoctorDaySchedule() & validate slot in future
   DB -> DB : Check no active Appointment & no competing Waitlist offer

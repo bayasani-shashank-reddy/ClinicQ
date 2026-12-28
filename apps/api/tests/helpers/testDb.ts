@@ -1,38 +1,47 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcrypt';
 import { prisma } from '../../src/config/db.js';
+import { ensureMongoIndexes } from '../../src/config/mongoIndexes.js';
 import { redis } from '../../src/config/redis.js';
 import { invalidateClinicDoctorsCache } from '../../src/modules/clinics/service.js';
 import { invalidateDoctorScheduleCache } from '../../src/modules/slots/service.js';
 import { formatVisitDateInTimezone, toDbDate } from '../../src/utils/timezone.js';
 
+let indexesInitialized = false;
+
 export async function resetDatabaseAndRedis(): Promise<void> {
   invalidateClinicDoctorsCache();
   invalidateDoctorScheduleCache();
-  await prisma.$executeRawUnsafe(`
-    TRUNCATE TABLE
-      shift_handovers,
-      system_health_events,
-      patient_feedback,
-      notification_templates,
-      webhook_events,
-      notification_outbox,
-      queue_events,
-      appointment_waitlist,
-      otp_challenges,
-      user_sessions,
-      audit_logs,
-      notifications,
-      appointments,
-      doctor_days,
-      schedule_exceptions,
-      doctor_schedules,
-      clinic_services,
-      doctors,
-      users,
-      clinics
-    RESTART IDENTITY CASCADE
-  `);
+  if (!indexesInitialized) {
+    await ensureMongoIndexes(prisma);
+    indexesInitialized = true;
+  }
+
+  await Promise.all([
+    prisma.shiftHandover.deleteMany(),
+    prisma.systemHealthEvent.deleteMany(),
+    prisma.patientFeedback.deleteMany(),
+    prisma.notificationTemplate.deleteMany(),
+    prisma.webhookEvent.deleteMany(),
+    prisma.notificationOutbox.deleteMany(),
+    prisma.queueEvent.deleteMany(),
+    prisma.appointmentWaitlist.deleteMany(),
+    prisma.otpChallenge.deleteMany(),
+    prisma.userSession.deleteMany(),
+    prisma.auditLog.deleteMany(),
+    prisma.auditHead.deleteMany(),
+    prisma.notification.deleteMany(),
+  ]);
+  await prisma.appointment.deleteMany();
+  await Promise.all([
+    prisma.doctorDay.deleteMany(),
+    prisma.scheduleException.deleteMany(),
+    prisma.doctorSchedule.deleteMany(),
+    prisma.clinicService.deleteMany(),
+  ]);
+  await prisma.doctor.deleteMany();
+  await prisma.user.deleteMany();
+  await prisma.clinic.deleteMany();
 
   if (redis.status === 'ready') {
     await redis.flushdb();

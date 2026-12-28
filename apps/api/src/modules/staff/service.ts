@@ -152,7 +152,10 @@ export async function updateStaffMemberForClinic(
 
     if (input.isActive === false) {
       await tx.userSession.updateMany({
-        where: { userId: updated.id, revokedAt: null },
+        where: {
+          userId: updated.id,
+          OR: [{ revokedAt: null }, { revokedAt: { isSet: false } }],
+        },
         data: { revokedAt: new Date() },
       });
     }

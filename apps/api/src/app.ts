@@ -69,7 +69,7 @@ export function createApp() {
   });
 
   app.get('/ready', async (_req, res) => {
-    await prisma.$queryRaw`SELECT 1`;
+    await prisma.$runCommandRaw({ ping: 1 });
     let redisOk = false;
     if (isRedisAvailable()) {
       try {
@@ -78,7 +78,7 @@ export function createApp() {
         redisOk = false;
       }
     }
-    res.status(200).json({ status: 'ready', postgres: 'ok', redis: redisOk ? 'ok' : 'degraded' });
+    res.status(200).json({ status: 'ready', mongodb: 'ok', redis: redisOk ? 'ok' : 'degraded' });
   });
 
   app.get('/openapi.json', (_req, res) => {
