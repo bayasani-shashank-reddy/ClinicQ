@@ -10,6 +10,7 @@ import { VoiceAssistantPanel } from '@/features/voice/VoiceAssistantPanel';
 import { VOICE_CONSENT_STORAGE_KEY } from '@/features/voice/VoiceConsentDialog';
 import { ApiError } from '@/lib/api';
 import type * as ApiModule from '@/lib/api';
+import i18n from '@/lib/i18n';
 
 const apiFetchMock =
   vi.fn<(path: string, opts?: { method?: string; headers?: Record<string, string>; body?: unknown }) => Promise<unknown>>();
@@ -88,9 +89,10 @@ function resolveWithConfirmation(card = sampleConfirmCard) {
 }
 
 describe('ClinicQ Voice Assistant UI & Speech Helpers', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     apiFetchMock.mockReset();
     window.localStorage.clear();
+    await i18n.changeLanguage('en');
     delete (window as unknown as Record<string, unknown>).SpeechRecognition;
     delete (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
   });
@@ -164,6 +166,34 @@ describe('ClinicQ Voice Assistant UI & Speech Helpers', () => {
     await user.click(screen.getByTestId('voice-mic-button'));
     errBox.emit?.({ error: 'network' });
     expect(await screen.findByRole('alert')).toHaveTextContent(/network error/i);
+
+    // Simulate no_speech error
+    await user.click(screen.getByTestId('voice-mic-button'));
+    errBox.emit?.({ error: 'no-speech' });
+    expect(await screen.findByRole('alert')).toHaveTextContent(/No speech detected/i);
+  });
+
+  it('switches language selector across EN, TE, and HI and persists preference via PATCH /auth/me/preferences', async () => {
+    const user = userEvent.setup();
+    apiFetchMock.mockResolvedValue({});
+    renderAssistant();
+
+    await user.click(screen.getByTestId('voice-assistant-trigger'));
+    await user.click(screen.getByRole('button', { name: 'తె' }));
+    await waitFor(() =>
+      expect(apiFetchMock).toHaveBeenCalledWith('/auth/me/preferences', {
+        method: 'PATCH',
+        body: { preferredLocale: 'te' },
+      }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'हि' }));
+    await waitFor(() =>
+      expect(apiFetchMock).toHaveBeenCalledWith('/auth/me/preferences', {
+        method: 'PATCH',
+        body: { preferredLocale: 'hi' },
+      }),
+    );
   });
 
   it('books only once on double-confirm with idempotency key and renders QR pass', async () => {

@@ -8,3 +8,4 @@ export * from './schemas/enhancement.schema.js';
 export * from './schemas/voice.schema.js';
 export * from './utils/fairness.js';
 export * from './voice/parser.js';
+export * from './voice/transliterate.js';

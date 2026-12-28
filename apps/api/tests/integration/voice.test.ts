@@ -301,4 +301,223 @@ describe('Voice Assistant Resolver API (/voice/resolve) & End-to-End Reuse', () 
     expect(reschedApi.status).toBe(200);
     expect(reschedApi.body.appointment.slotStart).toBe(newSlot);
   });
+
+  it('matches Telugu and Hindi script doctor/clinic names against English DB names and always asks to confirm', async () => {
+    const fixture = await createClinicFixture('voice-indic');
+    const clinic = await prisma.clinic.update({
+      where: { id: fixture.clinic.id },
+      data: { name: 'Deccan Care Clinic', address: 'Road No. 12, Banjara Hills, Hyderabad' },
+    });
+    const pwHash = await bcrypt.hash('Password@123', 10);
+    const kavUser = await prisma.user.create({
+      data: {
+        role: 'doctor',
+        name: 'Dr. Kavitha Reddy',
+        phone: '+919300002211',
+        email: 'kavitha@indic.test',
+        passwordHash: pwHash,
+        clinicId: clinic.id,
+        consentAcceptedAt: new Date(),
+      },
+    });
+    await prisma.doctor.create({
+      data: {
+        clinicId: clinic.id,
+        userId: kavUser.id,
+        specialization: 'General Physician',
+        slotMinutes: 15,
+        avgConsultMinutes: 10,
+        isActive: true,
+      },
+    });
+    const rajUser = await prisma.user.create({
+      data: {
+        role: 'doctor',
+        name: 'Dr. Rajeshwar Rao',
+        phone: '+919300002222',
+        email: 'rajeshwar@indic.test',
+        passwordHash: pwHash,
+        clinicId: clinic.id,
+        consentAcceptedAt: new Date(),
+      },
+    });
+    await prisma.doctor.create({
+      data: {
+        clinicId: clinic.id,
+        userId: rajUser.id,
+        specialization: 'Paediatrician',
+        slotMinutes: 20,
+        avgConsultMinutes: 15,
+        isActive: true,
+      },
+    });
+
+    // Telugu doctor name -> English DB name (asks user to confirm)
+    const teDocRes = await request(app)
+      .post('/voice/resolve')
+      .send({ text: 'రేపు ఉదయం డాక్టర్ కవిత రెడ్డి అపాయింట్‌మెంట్ బుక్ చేయండి', language: 'te-IN' });
+    expect(teDocRes.status).toBe(200);
+    expect(teDocRes.body.needsClarification).toBe(true);
+    expect(teDocRes.body.clarification.field).toBe('doctor');
+    expect(teDocRes.body.doctors.map((d: { name: string }) => d.name)).toContain('Dr. Kavitha Reddy');
+    expect(teDocRes.body.confirmation).toBeNull();
+
+    // Hindi doctor name -> English DB name (asks user to confirm)
+    const hiDocRes = await request(app)
+      .post('/voice/resolve')
+      .send({ text: 'कल सुबह 10 बजे डॉक्टर कविता रेड्डी के साथ अपॉइंटमेंट बुक करें', language: 'hi-IN' });
+    expect(hiDocRes.status).toBe(200);
+    expect(hiDocRes.body.needsClarification).toBe(true);
+    expect(hiDocRes.body.clarification.field).toBe('doctor');
+    expect(hiDocRes.body.doctors.map((d: { name: string }) => d.name)).toContain('Dr. Kavitha Reddy');
+    expect(hiDocRes.body.confirmation).toBeNull();
+
+    // Hindi partial name -> Dr. Rajeshwar Rao (asks user to confirm)
+    const hiPartialRes = await request(app)
+      .post('/voice/resolve')
+      .send({ text: 'कल डॉक्टर राजेश का अपॉइंटमेंट बुक करें', language: 'hi-IN' });
+    expect(hiPartialRes.status).toBe(200);
+    expect(hiPartialRes.body.needsClarification).toBe(true);
+    expect(hiPartialRes.body.doctors.map((d: { name: string }) => d.name)).toContain('Dr. Rajeshwar Rao');
+
+    // Telugu clinic name -> Deccan Care Clinic (asks user to confirm)
+    const teClinicRes = await request(app)
+      .post('/voice/resolve')
+      .send({ text: 'డెక్కన్ కేర్ క్లినిక్ చూపించు', language: 'te-IN' });
+    expect(teClinicRes.status).toBe(200);
+    expect(teClinicRes.body.needsClarification).toBe(true);
+    expect(teClinicRes.body.clarification.field).toBe('clinic');
+    expect(teClinicRes.body.clinics.map((c: { name: string }) => c.name)).toContain('Deccan Care Clinic');
+
+    // Hindi clinic name -> Deccan Care Clinic (asks user to confirm)
+    const hiClinicRes = await request(app)
+      .post('/voice/resolve')
+      .send({ text: 'डेक्कन केयर क्लिनिक दिखाओ', language: 'hi-IN' });
+    expect(hiClinicRes.status).toBe(200);
+    expect(hiClinicRes.body.needsClarification).toBe(true);
+    expect(hiClinicRes.body.clarification.field).toBe('clinic');
+    expect(hiClinicRes.body.clinics.map((c: { name: string }) => c.name)).toContain('Deccan Care Clinic');
+  });
+
+  it('returns live queue_status (token, ahead, serving, wait range) and past visit history for authenticated patient', async () => {
+    const fixture = await createClinicFixture('voice-qhist');
+    const patient1 = await createPatientUser(21);
+    const patient2 = await createPatientUser(22);
+    const patient3 = await createPatientUser(23);
+    const token3 = signPatientToken(patient3.id);
+
+    const todayStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    const todayDate = toDbDate(todayStr);
+
+    await prisma.doctorDay.create({
+      data: {
+        doctorId: fixture.doctor.id,
+        visitDate: todayDate,
+        nowServingToken: 1,
+        nextTokenNo: 3,
+        queueStatus: 'open',
+      },
+    });
+
+    // Patient 1 currently in consultation (token #1)
+    await prisma.appointment.create({
+      data: {
+        clinicId: fixture.clinic.id,
+        doctorId: fixture.doctor.id,
+        patientId: patient1.id,
+        visitDate: todayDate,
+        slotStart: new Date(Date.now() - 10 * 60_000),
+        slotEnd: new Date(Date.now() + 5 * 60_000),
+        tokenNo: 1,
+        refCode: 'CQ-SERVE1',
+        status: 'in_consultation',
+        checkedInAt: new Date(Date.now() - 15 * 60_000),
+        consultStartedAt: new Date(Date.now() - 5 * 60_000),
+        idempotencyKey: 'voice-q-1',
+      },
+    });
+
+    // Patient 2 waiting first (token #2)
+    await prisma.appointment.create({
+      data: {
+        clinicId: fixture.clinic.id,
+        doctorId: fixture.doctor.id,
+        patientId: patient2.id,
+        visitDate: todayDate,
+        slotStart: new Date(Date.now() + 15 * 60_000),
+        slotEnd: new Date(Date.now() + 30 * 60_000),
+        tokenNo: 2,
+        refCode: 'CQ-WAIT02',
+        status: 'checked_in',
+        checkedInAt: new Date(Date.now() - 4 * 60_000),
+        idempotencyKey: 'voice-q-2',
+      },
+    });
+
+    // Patient 3 waiting behind Patient 2 (token #3 -> 1 checked-in patient ahead)
+    await prisma.appointment.create({
+      data: {
+        clinicId: fixture.clinic.id,
+        doctorId: fixture.doctor.id,
+        patientId: patient3.id,
+        visitDate: todayDate,
+        slotStart: new Date(Date.now() + 30 * 60_000),
+        slotEnd: new Date(Date.now() + 45 * 60_000),
+        tokenNo: 3,
+        refCode: 'CQ-WAIT03',
+        status: 'checked_in',
+        checkedInAt: new Date(Date.now() - 2 * 60_000),
+        idempotencyKey: 'voice-q-3',
+      },
+    });
+
+    // Past completed visit for Patient 3 (history)
+    const pastDate = new Date(Date.now() - 3 * 86_400_000);
+    await prisma.appointment.create({
+      data: {
+        clinicId: fixture.clinic.id,
+        doctorId: fixture.doctor.id,
+        patientId: patient3.id,
+        visitDate: pastDate,
+        slotStart: new Date(pastDate.getTime()),
+        slotEnd: new Date(pastDate.getTime() + 15 * 60_000),
+        tokenNo: 1,
+        refCode: 'CQ-HIST01',
+        status: 'completed',
+        consultStartedAt: pastDate,
+        consultEndedAt: new Date(pastDate.getTime() + 12 * 60_000),
+        idempotencyKey: 'voice-h-1',
+      },
+    });
+
+    // Authenticated queue_status
+    const qRes = await request(app)
+      .post('/voice/resolve')
+      .set('Authorization', `Bearer ${token3}`)
+      .send({ text: 'What is my live token queue status?', language: 'en-IN' });
+    expect(qRes.status).toBe(200);
+    expect(qRes.body.needsAuth).toBe(false);
+    expect(qRes.body.queueStatus).toBeTruthy();
+    expect(qRes.body.queueStatus.yourToken).toBe(3);
+    expect(qRes.body.queueStatus.nowServingToken).toBe(1);
+    expect(qRes.body.queueStatus.patientsAhead).toBe(1);
+    expect(qRes.body.queueStatus.waitMax).toBeGreaterThanOrEqual(
+      Number(qRes.body.queueStatus.waitMin),
+    );
+
+    // Authenticated history
+    const hRes = await request(app)
+      .post('/voice/resolve')
+      .set('Authorization', `Bearer ${token3}`)
+      .send({ text: 'Show my past appointments history', language: 'en-IN' });
+    expect(hRes.status).toBe(200);
+    expect(hRes.body.appointments.past.length).toBe(1);
+    expect(hRes.body.appointments.past[0].refCode).toBe('CQ-HIST01');
+    expect(hRes.body.appointments.past[0].status).toBe('completed');
+  });
 });

@@ -105,4 +105,20 @@ describe('RuleBasedVoiceIntentParser (en-IN, te-IN, hi-IN)', () => {
       voiceResolveRequestSchema.safeParse({ text: 'Hi', language: 'fr-FR' }).success,
     ).toBe(false);
   });
+
+  it('extracts Telugu and Hindi script doctor and clinic names cleanly without trailing postpositions', () => {
+    const hiDoc = parser.parse('कल सुबह 10 बजे डॉक्टर कविता रेड्डी के साथ अपॉइंटमेंट बुक करें', 'hi-IN', NOW);
+    expect(hiDoc.entities.doctor).toBe('कविता रेड्डी');
+
+    const teDoc = parser.parse('రేపు ఉదయం డాక్టర్ రాజేశ్వర్ రావు గారితో అపాయింట్‌మెంట్ బుక్ చేయండి', 'te-IN', NOW);
+    expect(teDoc.entities.doctor).toBe('రాజేశ్వర్ రావు');
+
+    const hiClinic = parser.parse('डेक्कन केयर क्लिनिक दिखाओ', 'hi-IN', NOW);
+    expect(hiClinic.intent).toBe('search_clinics');
+    expect(hiClinic.entities.clinic).toBe('डेक्कन केयर क्लिनिक');
+
+    const teClinic = parser.parse('డెక్కన్ కేర్ క్లినిక్ చూపించు', 'te-IN', NOW);
+    expect(teClinic.intent).toBe('search_clinics');
+    expect(teClinic.entities.clinic).toBe('డెక్కన్ కేర్ క్లినిక్');
+  });
 });

@@ -2,7 +2,10 @@ import crypto from 'node:crypto';
 import {
   canTransition,
   createVoiceIntentParser,
+  hasIndicScript,
   localeToVoiceLanguage,
+  phoneticPhrase,
+  phoneticToken,
   voiceLanguageToLocale,
   type ParsedVoiceIntent,
   type TimePreference,
@@ -65,30 +68,72 @@ function matchDoctors(
 ): { exact: VoiceDoctorOption[]; partial: VoiceDoctorOption[] } {
   const qNorm = normalizeName(query);
   if (!qNorm) return { exact: [], partial: [] };
+  const queryIsIndic = hasIndicScript(query);
   const qTokens = qNorm.split(' ').filter((t) => t.length >= 2);
+  const qPhonTokens = qNorm
+    .split(' ')
+    .map((t) => phoneticToken(t))
+    .filter((t) => t.length >= 2);
+  const qPhonPhrase = phoneticPhrase(qNorm);
 
   const exact: VoiceDoctorOption[] = [];
   const partial: VoiceDoctorOption[] = [];
 
   for (const doc of doctors) {
     const dNorm = normalizeName(doc.name);
-    if (dNorm === qNorm) {
+    if (!queryIsIndic && dNorm === qNorm) {
       exact.push(doc);
       continue;
     }
+
     const dTokens = dNorm.split(' ').filter(Boolean);
-    const isSubstr = dNorm.includes(qNorm) || qNorm.includes(dNorm);
+    const dPhonTokens = dNorm.split(' ').map((t) => phoneticToken(t)).filter(Boolean);
+    const dPhonPhrase = phoneticPhrase(dNorm);
+
+    const isSubstr = !queryIsIndic && (dNorm.includes(qNorm) || qNorm.includes(dNorm));
     const tokenPrefix =
+      !queryIsIndic &&
       qTokens.length > 0 &&
       qTokens.every((qt) =>
         dTokens.some((dt) => dt.startsWith(qt) || (qt.length >= 4 && levenshtein(qt, dt) <= 2)),
       );
     const singleTokenFuzzy =
+      !queryIsIndic &&
       qTokens.length === 1 &&
       qTokens[0]!.length >= 4 &&
       dTokens.some((dt) => levenshtein(qTokens[0]!, dt) <= 2 || dt.includes(qTokens[0]!));
 
-    if (isSubstr || tokenPrefix || singleTokenFuzzy) {
+    // Cross-script (Telugu/Hindi -> English DB) or phonetic match: ALWAYS ask user to confirm (`partial`).
+    const phonSubstr =
+      qPhonPhrase.length >= 3 &&
+      (dPhonPhrase.includes(qPhonPhrase) || qPhonPhrase.includes(dPhonPhrase));
+    const phonTokenMatch =
+      qPhonTokens.length > 0 &&
+      qPhonTokens.every((qt) =>
+        dPhonTokens.some(
+          (dt) =>
+            dt === qt ||
+            dt.startsWith(qt) ||
+            qt.startsWith(dt) ||
+            (qt.length >= 4 && levenshtein(qt, dt) <= 2),
+        ),
+      );
+    const phonAnyStrongToken =
+      queryIsIndic &&
+      qPhonTokens.some(
+        (qt) =>
+          qt.length >= 4 &&
+          dPhonTokens.some((dt) => dt.startsWith(qt) || qt.startsWith(dt) || levenshtein(qt, dt) <= 2),
+      );
+
+    if (
+      isSubstr ||
+      tokenPrefix ||
+      singleTokenFuzzy ||
+      phonSubstr ||
+      phonTokenMatch ||
+      phonAnyStrongToken
+    ) {
       partial.push(doc);
     }
   }
@@ -101,14 +146,43 @@ function matchClinics(
   clinics: VoiceClinicOption[],
 ): { exact: VoiceClinicOption[]; partial: VoiceClinicOption[] } {
   const q = query.toLowerCase().trim();
+  const queryIsIndic = hasIndicScript(query);
+  const qPhonTokens = q
+    .split(/\s+/)
+    .map((t) => phoneticToken(t))
+    .filter((t) => t.length >= 2 && !['klinik', 'aspatal', 'hospital', 'asupatri', 'ker', 'kar'].includes(t));
+  const qPhonAll = phoneticPhrase(q);
+
   const exact: VoiceClinicOption[] = [];
   const partial: VoiceClinicOption[] = [];
   for (const c of clinics) {
     const name = c.name.toLowerCase();
     const addr = c.address.toLowerCase();
-    if (name === q || c.slug.toLowerCase() === q) {
+    if (!queryIsIndic && (name === q || c.slug.toLowerCase() === q)) {
       exact.push(c);
-    } else if (name.includes(q) || addr.includes(q) || q.includes(name)) {
+      continue;
+    }
+    const directSubstr = !queryIsIndic && (name.includes(q) || addr.includes(q) || q.includes(name));
+    const cPhonName = phoneticPhrase(c.name);
+    const cPhonAddr = phoneticPhrase(c.address);
+    const cPhonTokens = `${c.name} ${c.address}`
+      .split(/\s+/)
+      .map((t) => phoneticToken(t))
+      .filter((t) => t.length >= 2);
+
+    const phonMatch =
+      (qPhonAll.length >= 4 && (cPhonName.includes(qPhonAll) || cPhonAddr.includes(qPhonAll))) ||
+      (qPhonTokens.length > 0 &&
+        qPhonTokens.every((qt) =>
+          cPhonTokens.some(
+            (ct) =>
+              ct === qt ||
+              ct.startsWith(qt) ||
+              (qt.length >= 4 && levenshtein(qt, ct) <= 2),
+          ),
+        ));
+
+    if (directSubstr || phonMatch) {
       partial.push(c);
     }
   }
@@ -817,7 +891,31 @@ export async function resolveVoiceRequest(
       );
     } else if (parsed.entities.clinic) {
       const cm = matchClinics(parsed.entities.clinic, allClinics);
-      matches = cm.exact.length > 0 ? cm.exact : cm.partial;
+      if (cm.exact.length === 0 && cm.partial.length >= 1) {
+        const msg = pick(locale, {
+          en: `Did you mean ${cm.partial.map((c) => c.name).join(' or ')}? Please confirm the clinic.`,
+          te: `మీరు ${cm.partial.map((c) => c.name).join(' లేదా ')} అని అర్థమా? దయచేసి క్లినిక్‌ను నిర్ధారించండి.`,
+          hi: `क्या आपका मतलब ${cm.partial.map((c) => c.name).join(' या ')} है? कृपया क्लिनिक की पुष्टि करें।`,
+        });
+        const out = emptyResponse(intent, language, msg, {
+          ...mergedContext,
+          awaitingField: 'clinic',
+        });
+        out.needsClarification = true;
+        out.clinics = cm.partial;
+        out.clarification = {
+          field: 'clinic',
+          reason: 'ambiguous',
+          options: cm.partial.map((c) => ({
+            label: c.name,
+            value: c.id,
+            subtitle: c.address,
+            selection: { clinicId: c.id },
+          })),
+        };
+        return withDisclaimer(out);
+      }
+      matches = cm.exact;
     }
 
     const msg =

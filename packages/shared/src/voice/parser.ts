@@ -582,7 +582,7 @@ function cleanTrailingStopWords(raw: string): string {
       '',
     )
     .replace(
-      /(?:ఈరోజు|రేపు|ఎల్లుండి|నిన్న|ఉదయం|మధ్యాహ్నం|సాయంత్రం|స్లాట్|అపాయింట్‌మెంట్|బుక్|आज|कल|परसों|सुबह|दोपहर|शाम|बजे|स्लॉट|अपॉइंटमेंट|बुक).*$/,
+      /(?:ఈరోజు|రేపు|ఎల్లుండి|నిన్న|ఉదయం|మధ్యాహ్నం|సాయంత్రం|స్లాట్|అపాయింట్‌మెంట్|బుక్|గారితో|గారి|వద్ద|తో|కి|లో|आज|कल|परसों|सुबह|दोपहर|शाम|बजे|स्लॉट|अपॉइंटमेंट|बुक|के साथ|के|का|की|को|से|में).*$/,
       '',
     )
     .replace(/[.,?!;:"'()]+$/g, '')
@@ -634,7 +634,7 @@ function extractClinicAndArea(text: string): {
   let clinic: string | null = null;
   let area: string | null = null;
 
-  // Explicit "<Name> Clinic" / "<Name> Hospital" / "<Name> Care"
+  // Explicit "<Name> Clinic" / "<Name> Hospital" / "<Name> Care" (English, Hindi, Telugu)
   const clinicMatch = text.match(
     /\b([A-Za-z][A-Za-z0-9\s-]{1,40}?\s+(?:clinic|care|hospital|polyclinic|centre|center))\b/i,
   );
@@ -647,6 +647,27 @@ function extractClinicAndArea(text: string): {
       !/^(?:a|the|my|any|nearest|nearby|good)\s+(?:clinic|hospital)$/i.test(candidate)
     ) {
       clinic = candidate;
+    }
+  }
+  if (!clinic) {
+    const indicClinicMatch = text.match(
+      /([\p{Script=Devanagari}\p{Script=Telugu}\p{M}][\p{Script=Devanagari}\p{Script=Telugu}\p{M}\s-]{1,45}?(?:क्लिनिक|अस्पताल|हॉस्पिटल|క్లినిక్|ఆసుపత్రి|హాస్పిటల్))/u,
+    );
+    const indicCareMatch =
+      indicClinicMatch ??
+      text.match(
+        /([\p{Script=Devanagari}\p{Script=Telugu}\p{M}][\p{Script=Devanagari}\p{Script=Telugu}\p{M}\s-]{1,45}?(?:केयर|కేర్))/u,
+      );
+    if (indicCareMatch?.[1]) {
+      const cleaned = indicCareMatch[1]
+        .replace(/^(?:मुझे|मेरा|मेरे|నాకు|నా|ఇక్కడ|यहाँ|पास)\s+/i, '')
+        .trim();
+      if (
+        cleaned.length >= 3 &&
+        !/^(?:क्लिनिक|अस्पताल|క్లినిక్|ఆసుపత్రి)$/.test(cleaned)
+      ) {
+        clinic = cleaned;
+      }
     }
   }
 

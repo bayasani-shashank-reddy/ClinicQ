@@ -162,6 +162,7 @@ describe('Phase 5 Completion: system_admin, Permissions, Reassignment, Rooms, Ha
     const bookRes = await request(app)
       .post('/appointments')
       .set('Authorization', `Bearer ${patientToken}`)
+      .set('Idempotency-Key', 'phase5-reassign-book-1')
       .send({ doctorId: fixture.doctor.id, slotStart: chosenSlot });
     expect(bookRes.status).toBe(201);
     const apptId = bookRes.body.appointment.id as string;
