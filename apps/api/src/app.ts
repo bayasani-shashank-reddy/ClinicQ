@@ -25,6 +25,7 @@ import { servicesRouter } from './modules/services/routes.js';
 import { slotsBrowseRouter } from './modules/slots/routes.js';
 import { staffRouter } from './modules/staff/routes.js';
 import { waitlistRouter } from './modules/waitlist/routes.js';
+import { voiceRouter } from './modules/voice/routes.js';
 import { webhooksRouter } from './modules/webhooks/routes.js';
 import { AppError } from './utils/AppError.js';
 
@@ -96,6 +97,7 @@ export function createApp() {
   app.use('/services', servicesRouter);
   app.use('/staff', staffRouter);
   app.use('/waitlist', waitlistRouter);
+  app.use('/voice', voiceRouter);
   app.use('/notifications', notificationsRouter);
   app.use('/analytics', analyticsRouter);
   app.use('/feedback', feedbackRouter);
