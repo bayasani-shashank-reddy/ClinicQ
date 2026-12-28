@@ -1,0 +1,41 @@
+@startuml
+left to right direction
+skinparam monochrome true
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+actor "Guest / Patient" as Patient
+actor "Signed-In Patient" as AuthPatient
+Patient <|-- AuthPatient
+
+rectangle "ClinicQ Voice Assistant" {
+  usecase "Grant / Revoke\nMic Consent" as UC1
+  usecase "Speak or Type\n(en-IN / te-IN / hi-IN)" as UC2
+  usecase "Search Clinics &\nDoctors / Area" as UC3
+  usecase "Find Real Slots &\nAlternatives" as UC4
+  usecase "Disambiguate Similar\nDoctor Names" as UC5
+  usecase "Confirm & Book\n(Idempotency-Key)" as UC6
+  usecase "Retrieve QR Pass &\nRef Code" as UC7
+  usecase "Check Live Token &\nQueue Status" as UC8
+  usecase "View Upcoming &\nPast Visits" as UC9
+  usecase "Cancel / Reschedule\n(With Confirmation)" as UC10
+  usecase "Receive Non-EMR\nDisclaimer" as UC11
+}
+
+Patient --> UC1
+Patient --> UC2
+Patient --> UC3
+Patient --> UC4
+Patient --> UC5
+Patient --> UC11
+
+AuthPatient --> UC6
+AuthPatient --> UC7
+AuthPatient --> UC8
+AuthPatient --> UC9
+AuthPatient --> UC10
+
+UC4 ..> UC5 : <<extend>>
+UC6 ..> UC4 : <<include>>
+UC6 ..> UC7 : <<include>>
+@enduml

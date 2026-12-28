@@ -1,0 +1,35 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+
+actor Patient
+participant "VoiceAssistantPanel\n(React PWA)" as UI
+participant "Web Speech API\n(speech.ts)" as Speech
+participant "POST /voice/resolve\n(Express API)" as VoiceAPI
+participant "RuleBasedVoiceIntentParser\n(@clinicq/shared)" as Parser
+participant "getPublicDoctorSlots()\n& Prisma DB" as SlotsDB
+participant "POST /appointments\n(Booking Engine)" as BookAPI
+participant "GET /appointments/:id/pass" as PassAPI
+
+Patient -> UI : Open Assistant & Tap Mic
+UI -> Patient : Show Privacy Consent Dialog
+Patient -> UI : Allow & Speak ("Book Dr. Kavitha tomorrow 10 AM")
+UI -> Speech : startSpeechRecognition(lang)
+Speech --> UI : Live editable transcript
+Patient -> UI : Review / Edit & Tap Send
+
+UI -> VoiceAPI : POST /voice/resolve { text, language, context }
+VoiceAPI -> Parser : parse(text, language, now IST)
+Parser --> VoiceAPI : ParsedVoiceIntent (entities, date, timePref)
+VoiceAPI -> SlotsDB : Query clinics, doctors, real open slots
+SlotsDB --> VoiceAPI : Real availability (schedules, leaves, bookings, holds)
+VoiceAPI --> UI : Confirmation Card + idempotencyKey (NO DB write yet)
+
+UI -> Patient : Show clinic, doctor, service, date, time, patient, token
+Patient -> UI : Explicit Tap "Confirm Booking" (double-tap locked)
+UI -> BookAPI : POST /appointments (Idempotency-Key)
+BookAPI --> UI : 201 Created { appointment, tokenNo, refCode }
+UI -> PassAPI : GET /appointments/:id/pass
+PassAPI --> UI : Signed v2 QR Pass
+UI --> Patient : Display Token #, Ref Code, QR Pass & Spoken Confirmation
+@enduml

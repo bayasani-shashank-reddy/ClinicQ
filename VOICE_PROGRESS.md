@@ -1,17 +1,18 @@
 # ClinicQ Voice Assistant — Progress Tracker
 
 ## Done
-- **Phase 1 (Baseline):**
-  - Initialized Git repository inside `ClinicQ/` (confirmed `.gitignore` excludes `.env`, `node_modules/`, `dist/`, etc.) and committed clean baseline snapshot `7c0dddb`.
-  - Copied `.env.example` to `.env` (gitignored); set local dev values for empty `OTP_SECRET` / `QR_SIGNING_SECRET` so Zod env validation passes.
-  - Reused healthy local `clinicq-postgres` (PostgreSQL 16, `1` clinic, `67` appointments intact) and `clinicq-redis` (Redis 7); created dedicated `clinicq_test` DB and used Redis DB `/1` for tests.
-  - Built `@clinicq/shared`, generated Prisma client, applied all 5 migrations cleanly to `clinicq_test`.
-  - Baseline **Web tests:** `3/3` files, `10/10` tests PASSED (`38.11s`).
-  - Baseline **API tests:** `20/21` files, `40/41` tests PASSED (`73.04s`). Pre-existing failure: `tests/integration/phase5-completion.test.ts` (1 test at line 166: `expected 400 to be 201`) — NOT weakened or altered.
+- **Phase 1 (`f660bc9`):** Git initialized inside `ClinicQ/` (`.gitignore` excludes `.env`, `node_modules/`, `dist/`), baseline snapshot `7c0dddb`. Created dedicated `clinicq_test` DB + Redis DB `/1`. Baseline Web Vitest: `3/3` files (`10/10` passed). Baseline API Vitest: `20/21` files (`40/41` passed; 1 pre-existing failure in `tests/integration/phase5-completion.test.ts:166` omitting `Idempotency-Key` — untouched).
+- **Phase 2 (`bcafc04`):** Shared Zod schemas (`voice.schema.ts`) & `RuleBasedVoiceIntentParser` behind `VoiceIntentParser` interface for `en-IN`, `te-IN`, `hi-IN` (native + mixed speech). `voiceParser.test.ts`: `7/7` PASSED.
+- **Phase 3 (`a2456e1`):** Backend `POST /voice/resolve` reusing `getPublicDoctorSlots`, `listPatientAppointments`, `getPatientQueueSnapshot`; transcript redaction in `logger.ts`. `voice.test.ts` on `clinicq_test` + Redis `/1`: `2/2` PASSED.
+- **Phases 4–7 (`155c305`):** `speech.ts`, `VoiceConsentDialog.tsx`, `VoiceAssistantPanel.tsx`, mounted in `PatientLayout.tsx`, localized in `en.json`, `hi.json`, `te.json`. Web Vitest: `4/4` files (`15/15` passed).
+- **Phase 8:** Fixed lint warnings in `service.ts` + mobile Telugu placeholder polish in `VoiceAssistantPanel.tsx`. Playwright E2E `tests/e2e/voice-assistant.spec.ts`: `2/2` PASSED (`10.7s`) on isolated ports `4017`/`5177` with real backend & 4 screenshots captured. Lint & typecheck PASSED across all 3 packages.
+- **Phase 9:** Added `docs/voice-assistant/` (`README.md` with `FR-84`–`FR-96`, RTM, architecture, demo steps, limitations, 3 PlantUML `.puml` diagrams, 4 screenshots) and updated `docs/requirements-traceability-matrix.md`.
 
 ## Next
-- Commit Phase 1 baseline notes and proceed through Phase 2 (shared schema + parser), Phase 3 (API resolver), Phase 4 (booking assistant UI), Phase 5 (voice layer + consent), Phase 6 (patient assistance), Phase 7 (UI polish), Phase 8 (tests), and Phase 9 (SE docs & diagrams).
+- Manual testing of **real microphone speech recognition** (`en-IN`, `te-IN`, `hi-IN`) by user in a browser (currently marked **untested**).
 
 ## Problems / Notes
-- `docker compose up -d` hit container name conflict with already-existing healthy `clinicq-postgres` and `clinicq-redis` from an earlier sibling folder; reusing those healthy local containers non-destructively with a dedicated `clinicq_test` DB.
-- Real microphone speech recognition cannot be exercised by headless automation and will be marked **untested** in the final report until tested by the user with their own voice.
+- `docker compose up -d` conflicted with existing healthy `clinicq-postgres` / `clinicq-redis` containers from sibling folder; reused non-destructively with dedicated `clinicq_test` DB.
+- Existing app was listening on `127.0.0.1:5173`, so `tests/e2e/run-voice-e2e.mjs` runs on isolated ports `4017`/`5177`.
+- Pre-existing baseline API failure in `apps/api/tests/integration/phase5-completion.test.ts:166` (`expected 400 to be 201`) was left untouched.
+- Real speech recognition in a live microphone browser session is **untested** (headless Playwright only verified mocked Web Speech API & unsupported fallback).

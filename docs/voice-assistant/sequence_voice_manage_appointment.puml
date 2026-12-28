@@ -1,0 +1,28 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+
+actor "Signed-In Patient" as Patient
+participant "VoiceAssistantPanel" as UI
+participant "POST /voice/resolve" as VoiceAPI
+participant "Existing Queue /\nAppointment Services" as Services
+participant "PATCH /appointments/:id/\n(cancel | reschedule)" as MutateAPI
+
+Patient -> UI : "What is my live token?"
+UI -> VoiceAPI : POST /voice/resolve (Bearer JWT)
+VoiceAPI -> Services : getPatientQueueSnapshot(actor.sub)
+Services --> VoiceAPI : { yourToken, nowServingToken, patientsAhead, waitMin..Max }
+VoiceAPI --> UI : Queue Status Card + Spoken Reply
+
+Patient -> UI : "Cancel CQ-AB12CD"
+UI -> VoiceAPI : POST /voice/resolve (Bearer JWT)
+VoiceAPI -> Services : listPatientAppointments(actor.sub)
+alt Belongs to another patient or not found
+  VoiceAPI --> UI : "No upcoming appointment found in your account" (no data leaked)
+else Owned by patient
+  VoiceAPI --> UI : Cancel Confirmation Card (cutoffOk check)
+  Patient -> UI : Explicit Tap "Confirm Cancel"
+  UI -> MutateAPI : PATCH /appointments/:id/cancel
+  MutateAPI --> UI : 200 OK (status=cancelled, reminders skipped, waitlist notified)
+end
+@enduml
