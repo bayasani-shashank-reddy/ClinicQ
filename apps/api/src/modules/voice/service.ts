@@ -7,7 +7,6 @@ import {
   type ParsedVoiceIntent,
   type TimePreference,
   type VoiceAppointmentSummary,
-  type VoiceClarification,
   type VoiceClinicOption,
   type VoiceConfirmationCard,
   type VoiceContext,
@@ -36,7 +35,7 @@ function normalizeName(raw: string): string {
   return raw
     .toLowerCase()
     .replace(/^(?:dr\.?|doctor|डॉ\.?|डॉक्टर|డా\.?|డాక్టర్)\s+/i, '')
-    .replace(/[^a-z0-9\u0900-\u097F\u0C00-\u0C7F\s]/gi, ' ')
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -699,7 +698,7 @@ export async function resolveVoiceRequest(
 
     const slotData = await getPublicDoctorSlots(target.doctorId, rescheduleDate, actor.sub);
     let openSlots: VoiceSlotOption[] = slotData.slots
-      .filter((s) => s.status === 'available' && s.slotStart !== target!.slotStart)
+      .filter((s) => s.status === 'available' && s.slotStart !== target.slotStart)
       .map((s) => ({
         slotStart: s.slotStart,
         slotEnd: s.slotEnd,
@@ -1143,10 +1142,10 @@ export async function resolveVoiceRequest(
     return withDisclaimer(out);
   }
 
-  selectedClinic = allClinics.find((c) => c.id === selectedDoctor!.clinicId) ?? selectedClinic;
+  selectedClinic = allClinics.find((c) => c.id === selectedDoctor.clinicId) ?? selectedClinic;
 
   // Match optional clinic service
-  const clinicServices = allServices.filter((s) => s.clinicId === selectedDoctor!.clinicId);
+  const clinicServices = allServices.filter((s) => s.clinicId === selectedDoctor.clinicId);
   let selectedService: VoiceServiceOption | null = mergedContext.serviceId
     ? (clinicServices.find((s) => s.id === mergedContext.serviceId) ?? null)
     : null;
@@ -1194,7 +1193,7 @@ export async function resolveVoiceRequest(
           label: d === 0 ? pick(locale, { en: 'Today', te: 'ఈరోజు', hi: 'आज' }) : formatDateShort(ds, language),
           value: ds,
           subtitle: ds,
-          selection: { clinicId: selectedDoctor!.clinicId, doctorId: selectedDoctor!.id, visitDate: ds },
+          selection: { clinicId: selectedDoctor.clinicId, doctorId: selectedDoctor.id, visitDate: ds },
         };
       }),
     };
